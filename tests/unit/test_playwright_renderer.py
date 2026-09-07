@@ -1,0 +1,314 @@
+"""Unit tests for PlaywrightRenderer.
+
+Because a live browser + a live React /export-renderer page aren't available in a unit test,
+these mock at the Playwright `page`/`browser` boundary: `async_playwright()` itself is
+replaced with a fake async context manager whose `.chromium.launch()` returns a fake Browser ->
+Context -> Page chain. The fake Page's `evaluate()` dispatches on which
+`window.scisketchExport.*` call the generated JS snippet contains (getCanvasInfo / captureTile
+/ capturePng / captureJpeg / everything else), which lets these tests assert on the *branching
+and call-count* behavior described in playwrightRenderer.js without needing any real browser
+or React app.
+"""
+from __future__ import annotations
+
+import base64
+import io
+
+import pytest
+from PIL import Image
+
+from app.config import Settings
+from app.services.rendering import playwright_renderer as renderer_module
+from app.services.rendering.playwright_renderer import PlaywrightRenderer
+
+
+def _tiny_png_base64() -> str:
+    buf = io.BytesIO()
+    Image.new("RGBA", (2, 2), (10, 20, 30, 255)).save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+PNG_B64 = _tiny_png_base64()
+
+
+class FakeRoute:
+    def __init__(self, url: str):
+        self.request = type("Req", (), {"url": url})()
+
+    async def abort(self):
+        pass
+
+    async def continue_(self):
+        pass
+
+
+class FakeContext:
+    def __init__(self, page: "FakePage", route_calls: list | None = None):
+        self._page = page
+        self.route_calls = route_calls if route_calls is not None else []
+
+    async def route(self, pattern, handler):
+        self.route_calls.append(pattern)
+
+    async def new_page(self):
+        return self._page
+
+
+class FakeBrowser:
+    def __init__(self, page: "FakePage"):
+        self._page = page
+        self.close_calls = 0
+        self.route_calls: list = []
+
+    async def new_context(self, **kwargs):
+        return FakeContext(self._page, self.route_calls)
+
+    async def close(self):
+        self.close_calls += 1
+
+
+class FakeChromium:
+    def __init__(self, browser: FakeBrowser):
+        self._browser = browser
+
+    async def launch(self, **kwargs):
+        return self._browser
+
+
+class FakePlaywright:
+    def __init__(self, browser: FakeBrowser):
+        self.chromium = FakeChromium(browser)
+
+
+class FakePlaywrightCM:
+    """Stands in for `async_playwright()`'s async context manager."""
+
+    def __init__(self, browser: FakeBrowser):
+        self._browser = browser
+
+    async def __aenter__(self):
+        return FakePlaywright(self._browser)
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+
+class FakePage:
+    def __init__(self, canvas_info: dict):
+        self.canvas_info = canvas_info
+        self.reload_calls = 0
+        self.evaluate_scripts: list[str] = []
+        self.captured_formats: list[str] = []
+
+    def on(self, event, handler):
+        pass
+
+    async def goto(self, url, wait_until=None, timeout=None):
+        pass
+
+    async def wait_for_function(self, expr, timeout=None):
+        return True
+
+    async def reload(self, wait_until=None, timeout=None):
+        self.reload_calls += 1
+
+    async def evaluate(self, script, arg=None):
+        self.evaluate_scripts.append(script)
+
+        if "getCanvasInfo" in script:
+            return self.canvas_info
+
+        if "captureTile" in script:
+            tile = arg["tile"]
+            return {
+                "dataUrl": f"data:image/png;base64,{PNG_B64}",
+                "logicalX": tile["x"],
+                "logicalY": tile["y"],
+                "logicalWidth": tile["width"],
+                "logicalHeight": tile["height"],
+            }
+
+        if "capturePng" in script and "captureJpeg" in script:
+            # The real source passes a single ternary snippet ("jpeg ? captureJpeg(...) :
+            # capturePng(...)") containing BOTH substrings regardless of which branch actually
+            # runs -- the runtime branch is decided by the `jpeg` arg, not by which function
+            # name appears in the (static) script text.
+            is_jpeg = bool((arg or {}).get("jpeg"))
+            mime = "image/jpeg" if is_jpeg else "image/png"
+            self.captured_formats.append("jpeg" if is_jpeg else "png")
+            return {
+                "dataUrl": f"data:{mime};base64,{PNG_B64}",
+                "title": "Slide Title",
+                "width": 1920,
+                "height": 1080,
+                "logicalWidth": 1920,
+                "logicalHeight": 1080,
+            }
+
+        # loadSketch / renderSlide / waitUntilReady / window.gc -- no return value needed.
+        return None
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(FRONTEND_EXPORT_RENDERER_URL="http://scisketch-client:5173/export-renderer")
+
+
+def _patch_playwright(monkeypatch, page: FakePage) -> FakeBrowser:
+    browser = FakeBrowser(page)
+    monkeypatch.setattr(renderer_module, "async_playwright", lambda: FakePlaywrightCM(browser))
+    return browser
+
+
+async def test_render_slides_non_tiled_branch(settings, monkeypatch):
+    page = FakePage(canvas_info={"needsTiling": False, "logicalWidth": 1920, "logicalHeight": 1080, "tiles": []})
+    browser = _patch_playwright(monkeypatch, page)
+
+    result = await PlaywrightRenderer(settings).render_slides(
+        scene_graph={"slides": [{"id": "slide-1"}]},
+        slide_ids=["slide-1"],
+        dpi=96,
+        img_format="PNG",
+        pdf_quality=None,
+        for_pdf=False,
+        color_space="RGB (Screen)",
+    )
+
+    assert len(result.slides) == 1
+    slide = result.slides[0]
+    assert slide.tiled is False
+    assert slide.data is not None
+    assert slide.mime_type == "image/png"
+    assert browser.close_calls == 1
+
+
+async def test_render_slides_tiled_branch(settings, monkeypatch):
+    tiles = [{"x": i * 100, "y": 0, "width": 100, "height": 100} for i in range(3)]
+    page = FakePage(
+        canvas_info={"needsTiling": True, "logicalWidth": 300, "logicalHeight": 100, "tiles": tiles}
+    )
+    _patch_playwright(monkeypatch, page)
+
+    result = await PlaywrightRenderer(settings).render_slides(
+        scene_graph={"slides": [{"id": "slide-1"}]},
+        slide_ids=["slide-1"],
+        dpi=96,
+        img_format="PNG",
+        pdf_quality=None,
+        for_pdf=False,
+        color_space="RGB (Screen)",
+    )
+
+    assert len(result.slides) == 1
+    slide = result.slides[0]
+    assert slide.tiled is True
+    assert len(slide.tiles) == 3
+    # physical_x/y = round(logical * pixelRatio); dpi=96 -> pixelRatio=1.
+    assert slide.tiles[1].physical_x == 100
+    assert slide.physical_width == 300
+    assert slide.physical_height == 100
+
+
+async def test_render_slides_reloads_every_50_tiles(settings, monkeypatch):
+    total = 101
+    tiles = [{"x": i, "y": 0, "width": 1, "height": 1} for i in range(total)]
+    page = FakePage(canvas_info={"needsTiling": True, "logicalWidth": total, "logicalHeight": 1, "tiles": tiles})
+    _patch_playwright(monkeypatch, page)
+
+    result = await PlaywrightRenderer(settings).render_slides(
+        scene_graph={"slides": [{"id": "slide-1"}]},
+        slide_ids=["slide-1"],
+        dpi=96,
+        img_format="PNG",
+        pdf_quality=None,
+        for_pdf=False,
+        color_space="RGB (Screen)",
+    )
+
+    assert len(result.slides[0].tiles) == total
+    # floor(101/50) = 2 reloads (at tile 50 and tile 100; never on the last tile itself).
+    assert page.reload_calls == 2
+
+
+async def test_pdf_format_forces_non_jpeg_regardless_of_pdf_quality(settings, monkeypatch):
+    page = FakePage(canvas_info={"needsTiling": False, "logicalWidth": 1920, "logicalHeight": 1080, "tiles": []})
+    _patch_playwright(monkeypatch, page)
+
+    result = await PlaywrightRenderer(settings).render_slides(
+        scene_graph={"slides": [{"id": "slide-1"}]},
+        slide_ids=["slide-1"],
+        dpi=96,
+        img_format="JPEG",
+        pdf_quality=0.5,
+        for_pdf=True,
+        color_space="RGB (Screen)",
+    )
+
+    # for_pdf=True must force PNG capture even though img_format="JPEG" and pdf_quality<1.0
+    # would otherwise select JPEG -- JPEG has no alpha channel and would corrupt a
+    # transparent canvas.
+    assert page.captured_formats == ["png"]
+    assert result.slides[0].is_jpeg is False
+    assert result.slides[0].mime_type == "image/png"
+
+
+async def test_render_pptx_slides_dispatches_capture_pptx_slide(settings, monkeypatch):
+    page = FakePage(canvas_info={})
+
+    class PptxAwarePage(FakePage):
+        async def evaluate(self, script, arg=None):
+            self.evaluate_scripts.append(script)
+            if "capturePptxSlide" in script:
+                return {"xml": "<sld/>", "mediaFiles": []}
+            return None
+
+    pptx_page = PptxAwarePage(canvas_info={})
+    _patch_playwright(monkeypatch, pptx_page)
+
+    result = await PlaywrightRenderer(settings).render_pptx_slides(
+        scene_graph={"slides": [{"id": "slide-1"}]}, slide_ids=["slide-1"], grayscale=False
+    )
+
+    assert len(result.slides) == 1
+    assert result.slides[0].pptx_xml == "<sld/>"
+    assert any("networkidle" not in s for s in pptx_page.evaluate_scripts)  # sanity: evaluate calls recorded
+
+
+async def test_capture_thumbnail_returns_decoded_png_bytes(settings, monkeypatch):
+    class ThumbnailPage(FakePage):
+        async def evaluate(self, script, arg=None):
+            self.evaluate_scripts.append(script)
+            if "capturePng" in script:
+                return {"dataUrl": f"data:image/png;base64,{PNG_B64}"}
+            return None
+
+    page = ThumbnailPage(canvas_info={})
+    _patch_playwright(monkeypatch, page)
+
+    data = await PlaywrightRenderer(settings).capture_thumbnail(
+        scene_graph={"layers": [{"id": "layer-1"}]}, slide_id="layer-1", pixel_ratio=0.25
+    )
+
+    assert data == base64.b64decode(PNG_B64)
+
+
+async def test_capture_thumbnail_applies_ssrf_guard(settings, monkeypatch):
+    """The original Node source never SSRF-guarded thumbnail capture -- a gap this service
+    deliberately closes (see playwright_renderer.py's module docstring). Locks in that all
+    three rendering paths now install the same context.route() SSRF filter."""
+
+    class ThumbnailPage(FakePage):
+        async def evaluate(self, script, arg=None):
+            self.evaluate_scripts.append(script)
+            if "capturePng" in script:
+                return {"dataUrl": f"data:image/png;base64,{PNG_B64}"}
+            return None
+
+    page = ThumbnailPage(canvas_info={})
+    browser = _patch_playwright(monkeypatch, page)
+
+    await PlaywrightRenderer(settings).capture_thumbnail(
+        scene_graph={"layers": [{"id": "layer-1"}]}, slide_id="layer-1", pixel_ratio=0.25
+    )
+
+    assert browser.route_calls == ["**/*"]

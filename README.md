@@ -1,0 +1,162 @@
+# scisketch-platform
+
+A Python/FastAPI service migrating **scisketch-utils** (Flask — chart rendering,
+protein-image processing) and **node-microservice** (Express/Playwright — sketch/poster
+export rendering, thumbnails) into one service. Spring Boot (`scisketch-server`) is not
+modified by this migration; every endpoint here preserves the exact request/response wire
+contract those two services already have with it.
+
+`scisketch-utils`'s `/analytics/regression` endpoint was intentionally **not** ported —
+analytics is not needed going forward, so that surface (schema, math, router, tests) was
+dropped rather than migrated. `/analytics/*` does not exist on this service.
+
+See the workspace-root `CLAUDE.md` / `DOCUMENTATION.md` for the overall system architecture.
+
+## Status
+
+Migration complete for both services' remaining endpoints, each phase additive and
+independently revertible until cutover:
+
+| Area | Status |
+|---|---|
+| App skeleton, auth, config, storage backends (local/S3) | Done |
+| `/process` (protein image processing) | Done |
+| 25 `/chart/*/base64` chart-rendering endpoints | Done |
+| `/chart/export-job` | Done |
+| `/internal/exports`, `/internal/thumbnails` (Playwright rendering + PDF/PPTX/image export, SSRF-guarded on all three rendering paths) | Done |
+
+`scisketch-server` still points at the original `scisketch-utils`/`node-microservice`
+containers in the main dev compose file — nothing routes to this service by default. See
+"Local development" below for the separate compose file used to try the cutover.
+
+## Architecture
+
+- **Routers** (`app/routers/`) are thin — parse the request, call one service function, return
+  the response. All business logic lives in `app/services/`, which never imports FastAPI.
+- **Ports & Adapters**: `StorageBackend` (`app/interfaces/storage_backend.py`, implementations
+  in `app/services/storage/`) and `RendererPort` (`app/interfaces/renderer_port.py`,
+  implementation `PlaywrightRenderer`) isolate callers from S3/boto3 and Playwright
+  specifically. Both are injected via FastAPI `Depends` (`app/dependencies/`), so tests swap
+  in fakes via `dependency_overrides` instead of mocking boto3/Playwright internals.
+- **Strategy + Registry**: `app/services/charts/registry.py` (chart type → builder function)
+  and `app/services/export/registry.py` (export format → `Exporter`) — adding a new chart
+  type or export format means adding one registry entry, not touching a router.
+- **Pydantic models everywhere**: every request/response crossing an HTTP boundary is a typed
+  `BaseModel`. Closed models (`extra="forbid"`) where this service and Spring both fully
+  define the shape; open models (`extra="allow"` + explicit fields for known keys) where
+  Spring forwards arbitrary per-chart-type bodies it never itself validates.
+
+## Local development
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+playwright install chromium   # only needed for the export/thumbnail rendering endpoints
+cp .env.example .env          # only for standalone runs outside docker-compose
+uvicorn app.main:app --reload --port 8100
+```
+
+Or via the workspace root's **`docker-compose.platform.yml`** — a separate, standalone dev
+compose file dedicated to trying this service out in place of `scisketch-utils` +
+`scisketch-node-microservice`, with `scisketch-server`'s `SCISKETCH_UTILS_URL` /
+`EXPORT_MICROSERVICE_URL` already pointed at it. The original `docker-compose.yml` is left
+completely untouched — it keeps running the old two-service stack unmodified:
+
+```bash
+docker compose -f docker-compose.platform.yml up -d --build
+```
+
+## Running the tests
+
+```bash
+source .venv/bin/activate
+python -m pytest -q
+```
+
+Layout mirrors the router split: `tests/unit/` (pure logic — schemas, services, storage key
+conventions, chart rendering, SSRF guard) and `tests/integration/` (full route → faked
+renderer/storage → response, via FastAPI `dependency_overrides`). Tests assert on wire-level
+facts (response JSON, S3 object state, header values, PDF/PPTX/PNG structure), not on
+internal call structure, so they stay valid regardless of internal refactors.
+
+## Test coverage
+
+118 tests, all passing. What follows is every area with explicit test coverage, split into
+the **positive** (valid input / happy path) and **negative** (rejected input / error path /
+security boundary) cases each area's tests actually assert on.
+
+### Health (`tests/unit/test_health.py`)
+
+- **Positive:** `/health` and `/` respond `200` with no auth header at all.
+
+### Internal-token auth (`tests/unit/test_auth_dependencies.py`, `tests/integration/test_exports_route.py`)
+
+- **Positive:** the correct `x-internal-token` gets past the utils-token dependency (proven by absence of a `401`, not a full pipeline success).
+- **Negative:** missing `x-internal-token` → `401`; wrong `x-internal-token` value → `401`; missing `x-internal-export-token` → `401`; wrong `x-internal-export-token` value → `401`; a **correct** `x-internal-token` sent as the export-token header → `401` (proves the three internal secrets can never be accidentally aliased to each other during the merge).
+
+### Image processing — `/process` (`tests/unit/test_image_processing.py`)
+
+- **Positive:** a valid image is cropped, two thumbnails (`thumbnails/…`, `icons/…`) are generated and land in the **same** bucket as the source (`S3_BUCKET`, never the download bucket); an omitted `pdbId` defaults to `"unknown"`; an image exactly at the pixel-count boundary is accepted.
+- **Negative:** an image over the decompression-bomb pixel cap is rejected with `413`.
+
+### Chart rendering — `/chart/{type}/base64` (`tests/unit/test_chart_builders_smoke.py`, `tests/integration/test_chart_base64_contract.py`, `tests/integration/test_chart_routes_wire.py`)
+
+- **Positive:** all 25 registered chart builders (bar, line, barh, pie, scatter, heatmap, well_plate, box, violin, mixed-traces, histogram, bubble, radar, volcano, swarm, survival, ternary, doseresponse, enzymekinetics, clusteredheatmap, pcabiplot, circos, sequencelogo, violinjitter, dendrogram), each given a payload shaped to the specific branch it reads, produce a real, non-corrupt PNG (magic-byte check + `PIL.Image.verify()`); the registry itself is checked to guarantee no chart type is silently missing a smoke-test payload; the base64 response's `"image"` field is verified to contain the literal `"key="` substring immediately followed by the *exact*, non-URL-decoded S3 key that was actually uploaded — this is the single most fragile wire contract with Spring, which extracts the key via a naive substring search, not real URL parsing; `mixed-traces/base64` is confirmed reachable.
+- **Negative:** no auth header → `401`; an unregistered chart type → `404`; the plain (non-base64) `/chart/{type}` route is confirmed **gone** (`404`) — it was removed as dead code.
+
+### Chart export job — `/chart/export-job` (`tests/unit/test_export_job_service.py`, `tests/integration/test_chart_export_job_route.py`)
+
+- **Positive:** CSV export writes the right columns/rows to the caller-supplied bucket and reports `COMPLETED`; PNG export rescales an image by the requested DPI; a `?key=`-prefixed, URL-encoded source key (the exact shape a base64 chart response produces) is correctly unwrapped and decoded; JPEG export flattens a transparent source to a white background (JPEG has no alpha channel); `colorSpace: "Grayscale"` converts the output to single-channel; the route accepts requests with **no auth header at all** (a deliberate, documented asymmetry — Spring never sends one here) and always responds `202 {"status": "ACCEPTED"}` immediately; `format` is defaulted to `"png"` and lower-cased exactly like the original.
+- **Negative:** a missing `key` for a PNG/JPEG job reports `FAILED` with an explanatory error, not an unhandled exception; a source key that doesn't exist in storage reports `FAILED` rather than crashing the background task; an unsupported format string reports `FAILED`; a missing `jobId` in the request body → `422`; the outbound completion/failure callback is proven to use the **caller-supplied** `callbackToken` from the request body, never this service's own static `EXPORT_CALLBACK_TOKEN` setting (the two are allowed to differ, since this route has no inbound auth to derive a token from).
+
+### Callback payload enforcement (`tests/unit/test_callback_schema_enforcement.py`)
+
+Spring's own validation of these payloads is inconsistent by field and by handler (confirmed
+by reading `InternalCallbackController.java` directly: a missing `s3Key` on a `COMPLETED`
+export callback is silently skipped — the job still gets marked `COMPLETED` and no error is
+surfaced — while a missing `thumbnailKey` on a `COMPLETED` thumbnail callback is rejected with
+`400`, a different behavior in the same controller class). Since Spring can't be relied on to
+catch an incomplete payload, `ExportCallbackPayload`/`ThumbnailCallbackPayload` carry a
+`model_validator` that makes it impossible to construct an inconsistent one on this side.
+
+- **Positive:** a `RUNNING` export payload needs neither `result` nor `error`; a `COMPLETED` export payload with a `result` is accepted; a `FAILED` export/thumbnail payload with an `error` is accepted; a `COMPLETED` thumbnail payload with `thumbnailKey`/`sizeBytes`/`contentType` all present is accepted.
+- **Negative:** a `COMPLETED` export payload with `result=None` raises `ValidationError` before any HTTP call is made; a `FAILED` export/thumbnail payload with no `error` raises; a `COMPLETED` thumbnail payload missing any of `thumbnailKey`/`sizeBytes`/`contentType` individually raises, naming the missing field.
+
+### Export orchestration — `/internal/exports` (`tests/unit/test_export_service.py`, `tests/integration/test_exports_route.py`)
+
+- **Positive:** a successful PDF export reports callbacks in the exact sequence `RUNNING` → `COMPLETED`, with a `result` containing the right filename/content-type; a PPTX-format request dispatches to the PPTX rendering path (`render_pptx_slides`), not the PNG/PDF path; the route responds `202 {"accepted": true, "jobId": ...}` immediately and the renderer is confirmed to have actually run.
+- **Negative:** missing/wrong `x-internal-export-token` → `401`; a correct utils-token sent as the export-token → `401`; an invalid `format` value → `422`; an exporter that raises is caught and reported as a `FAILED` callback with the exception message, never left to crash the background task.
+
+### Thumbnail orchestration — `/internal/thumbnails` (`tests/unit/test_thumbnail_service.py`, `tests/integration/test_thumbnails_route.py`)
+
+- **Positive:** slide-id resolution picks the first `layers[]` entry for a poster sketch, the first `slides[]` entry for a slide sketch, and falls back to `"poster-root"` when neither is present; a completed thumbnail job saves to `sketches/{userId}/{sketchId}/thumbnail.png` in the protein-assets bucket and reports `COMPLETED` with the right key/size/content-type; an explicit `customKey` overrides that default path; the route responds `202` immediately and the saved object is confirmed present in storage.
+- **Negative:** missing `x-internal-export-token` → `401`; a missing required field (`userId`) → `422`; a renderer failure is caught and reported as a `FAILED` callback rather than propagating.
+
+### Playwright rendering pipeline (`tests/unit/test_playwright_renderer.py`)
+
+All against a fully mocked Playwright `Page`/`Context`/`Browser` chain — no real browser involved.
+
+- **Positive:** the non-tiled capture branch returns one `RenderedSlide` with real image data; the tiled branch returns all tiles with correctly scaled `physical_x/y` and slide-level `physical_width/height`; the "reload the page every 50 tiles" memory-flush workaround fires exactly `floor(N/50)` times for a 101-tile slide, never on the final tile; a PDF-format request always forces PNG capture (never JPEG) regardless of `pdf_quality`, since JPEG has no alpha channel; PPTX rendering correctly dispatches to `capturePptxSlide`; thumbnail capture returns the decoded PNG bytes; the SSRF guard (`context.route("**/*", …)`) is confirmed installed on **all three** rendering paths, including thumbnail capture (a gap the original Node service had and this service deliberately closes).
+- **Negative:** implicitly covered by the mocked-page fixtures raising if an unexpected call shape is made; the tiling/timeout/format-forcing assertions above are the tests that would catch a regression here, since there is no separate "reject bad input" surface at this layer (validation happens earlier, at the route/schema boundary).
+
+### PDF export (`tests/unit/test_pdf_exporter.py`)
+
+- **Positive:** a single non-tiled slide produces exactly one PDF page sized to `logical_px × 72/96` points, with exactly one embedded image; a two-tile slide embeds exactly two positioned image XObjects on one page; enabling the watermark produces a strictly larger page content stream than the same export without it (proof something was actually drawn).
+
+### PPTX export (`tests/unit/test_pptx_exporter.py`)
+
+- **Positive:** the produced zip's entry list matches the OOXML package layout byte-for-byte (`[Content_Types].xml`, `_rels/.rels`, presentation/theme/master/layout parts plus one `slideN.xml` + `.rels` per slide); slide XML content and media files are written verbatim with correct relationship IDs (`rId1` → slide layout, subsequent IDs → each media file, `../media/...` targets matching the actual zip entries).
+
+### Image (PNG/ZIP) export (`tests/unit/test_image_exporter_tiling.py`)
+
+- **Positive:** two semi-transparent tiles stitch onto an opaque canvas via real alpha-compositing (specifically constructed so a naive `paste()` without a mask — the Sharp-vs-Pillow gotcha flagged during the port — would produce a visibly wrong, un-blended result and fail the test); a single-tile slide passes through byte-identical to the tile's own raw PNG, with no unnecessary re-encoding.
+
+### Watermarking (`tests/unit/test_watermark.py`)
+
+- **Positive:** applying the raster watermark changes pixel data while preserving image dimensions; JPEG inputs stay JPEG after watermarking; drawing the PDF watermark measurably increases the page's content stream size; the PDF (reportlab) and raster (Pillow) watermark implementations are verified — empirically, not by inspection — to rotate in the **same visual direction** as each other, locking in an invariant the original Node service actually violated (its PDF and PNG/JPEG watermarks rotated in visually opposite directions, a byproduct of SVG/CSS and Pillow defining a positive rotation angle in opposite visual senses).
+
+### SSRF guard (`tests/unit/test_url_guard.py`)
+
+- **Positive:** a valid `http://` renderer URL is accepted; a public hostname/IP is not flagged as private; the explicitly-configured, trusted renderer host is allowed through the request filter; `data:`/`blob:` in-page URLs are allowed (they never hit the network).
+- **Negative:** a `file://` renderer URL is rejected outright; the cloud metadata IP (`169.254.169.254`) and `metadata.google.internal` are blocked; loopback/private/link-local IPv4 ranges (`127.0.0.1`, `10.x`, `172.16–31.x`, `192.168.x`, `169.254.x`) are flagged private; `file://` and `ftp://` outgoing requests are blocked; an arbitrary internal-looking host that is *not* the trusted renderer host is blocked; IPv6 loopback (`::1`), link-local (`fe80::`), and unique-local (`fd00::`) addresses are blocked — a case the original Node test suite never actually exercised, closed during this migration.
