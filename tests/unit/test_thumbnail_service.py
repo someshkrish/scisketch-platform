@@ -22,7 +22,7 @@ def test_resolve_slide_id(scene_graph, expected):
 def captured_callbacks(monkeypatch):
     calls = []
 
-    async def fake_report_progress(callback_url, payload, *, token):
+    async def fake_report_progress(callback_url, payload, *, settings):
         calls.append(payload)
 
     monkeypatch.setattr(thumbnail_service, "report_progress", fake_report_progress)

@@ -7,21 +7,21 @@ dead code (no caller in the client or in Spring's ChartController).
 """
 
 
-def test_chart_routes_require_utils_token(client):
+def test_chart_routes_require_internal_service_token(client):
     resp = client.post("/chart/bar/base64", json={"data": []})
     assert resp.status_code == 401
 
 
-def test_unknown_chart_type_is_404(client, utils_auth_headers):
-    resp = client.post("/chart/not-a-real-chart-type/base64", json={}, headers=utils_auth_headers)
+def test_unknown_chart_type_is_404(client, internal_auth_headers):
+    resp = client.post("/chart/not-a-real-chart-type/base64", json={}, headers=internal_auth_headers)
     assert resp.status_code == 404
 
 
-def test_plain_chart_route_no_longer_exists(client, utils_auth_headers):
-    resp = client.post("/chart/bar", json={"data": []}, headers=utils_auth_headers)
+def test_plain_chart_route_no_longer_exists(client, internal_auth_headers):
+    resp = client.post("/chart/bar", json={"data": []}, headers=internal_auth_headers)
     assert resp.status_code == 404
 
 
-def test_mixed_traces_base64_route_exists(client, utils_auth_headers):
-    resp = client.post("/chart/mixed-traces/base64", json={"traces": []}, headers=utils_auth_headers)
+def test_mixed_traces_base64_route_exists(client, internal_auth_headers):
+    resp = client.post("/chart/mixed-traces/base64", json={"traces": []}, headers=internal_auth_headers)
     assert resp.status_code != 404

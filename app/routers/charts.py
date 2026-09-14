@@ -17,7 +17,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.config import Settings, get_settings
-from app.dependencies.auth import require_utils_token
+from app.dependencies.auth import require_caller
 from app.dependencies.storage import get_storage_backend
 from app.interfaces.storage_backend import StorageBackend
 from app.schemas.chart import ChartRequestEnvelope
@@ -26,7 +26,7 @@ from app.services.charts.registry import CHART_BUILDERS
 
 log = logging.getLogger("scisketch_platform.charts")
 
-router = APIRouter(dependencies=[Depends(require_utils_token)], tags=["charts"])
+router = APIRouter(dependencies=[Depends(require_caller("scisketch-server"))], tags=["charts"])
 
 
 @router.post("/chart/{chart_type}/base64", response_model=ChartBase64Response)

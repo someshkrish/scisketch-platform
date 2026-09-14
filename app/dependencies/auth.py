@@ -1,37 +1,34 @@
-"""Internal-token auth dependencies.
+"""Internal-caller auth dependency.
 
-Three separate secrets gate three separate trust boundaries — never alias one to another,
-even though today they're all checked the same way (constant-time compare). This standardizes
-Node's non-constant-time `!==` check onto the same `hmac.compare_digest` pattern Flask already
-used, closing a small timing-attack gap during the merge.
-
-`/chart/export-job` intentionally has NO auth dependency attached anywhere — Spring sends no
-header on that route today (the callback token instead rides inside the body, used outbound
-only). That asymmetry is a pre-existing gap, preserved here for wire-compat, not something
-this migration silently "fixes" (see migration plan's Open Decisions).
+Single shared verification path (app.services.security.service_identity) for every internal
+route — each route declares the caller it expects via require_caller(expected); nothing here
+re-implements the HMAC check. Mirrors the Java side's split: service_identity proves who signed
+the token and that it hasn't expired, this module decides whether that's who a given route
+expects.
 """
 from __future__ import annotations
-
-import hmac
 
 from fastapi import Depends, Header, HTTPException
 
 from app.config import Settings, get_settings
+from app.services.security.service_identity import verify_token
 
 
-def require_export_token(
-    x_internal_export_token: str | None = Header(default=None),
-    settings: Settings = Depends(get_settings),
-) -> None:
-    if not x_internal_export_token or not hmac.compare_digest(
-        x_internal_export_token, settings.EXPORT_NODE_INTERNAL_TOKEN
-    ):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+def require_caller(expected_service: str):
+    """Every caller into this service is Spring, so this always verifies against
+    SPRING_SERVICE_SECRET — expected_service is still explicit per route (rather than hardcoded
+    once) so a route's expected caller is self-documenting and the check stays meaningful if a
+    second internal caller is ever introduced."""
 
+    def _dependency(
+        x_internal_service_token: str | None = Header(default=None),
+        settings: Settings = Depends(get_settings),
+    ) -> None:
+        try:
+            issuer = verify_token(x_internal_service_token, settings.SPRING_SERVICE_SECRET)
+        except ValueError:
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        if issuer != expected_service:
+            raise HTTPException(status_code=401, detail="Unauthorized")
 
-def require_utils_token(
-    x_internal_token: str | None = Header(default=None),
-    settings: Settings = Depends(get_settings),
-) -> None:
-    if not x_internal_token or not hmac.compare_digest(x_internal_token, settings.SCISKETCH_UTILS_TOKEN):
-        raise HTTPException(status_code=401, detail="Unauthorized")
+    return _dependency

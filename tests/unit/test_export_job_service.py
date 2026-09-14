@@ -24,8 +24,8 @@ def _png_bytes(size=(20, 20), rgba=(10, 20, 30, 255)) -> bytes:
 def captured_callbacks(monkeypatch):
     calls = []
 
-    async def fake_report_progress(callback_url, payload, *, token):
-        calls.append({"callback_url": callback_url, "payload": payload, "token": token})
+    async def fake_report_progress(callback_url, payload, *, settings):
+        calls.append({"callback_url": callback_url, "payload": payload, "settings": settings})
 
     monkeypatch.setattr(export_job_service, "report_progress", fake_report_progress)
     return calls
@@ -39,7 +39,6 @@ async def test_csv_export_uploads_to_body_supplied_bucket_and_reports_completed(
         fmt=ChartExportFormat.CSV,
         options={"name": "my dataset", "columns": ["a", "b"], "data": [{"a": 1, "b": 2}, {"a": 3, "b": 4}]},
         callback_url="http://spring/internal/callbacks/exports",
-        callback_token="body-supplied-token",
         bucket="a-custom-bucket",
         settings=settings,
         backend=fake_storage,
@@ -65,7 +64,6 @@ async def test_csv_export_defaults_bucket_when_omitted_is_caller_responsibility(
         fmt=ChartExportFormat.CSV,
         options={"columns": [], "data": []},
         callback_url=None,
-        callback_token=None,
         bucket="sketch-download",
         settings=settings,
         backend=fake_storage,
@@ -83,7 +81,6 @@ async def test_png_export_rescales_by_dpi_and_reports_completed(fake_storage, se
         fmt=ChartExportFormat.PNG,
         options={"key": source_key, "dpi": 300, "filename": "my-graph"},
         callback_url="http://spring/x",
-        callback_token="tok",
         bucket="sketch-download",
         settings=settings,
         backend=fake_storage,
@@ -108,7 +105,6 @@ async def test_png_export_accepts_key_equals_prefixed_and_url_encoded_key(fake_s
         fmt=ChartExportFormat.PNG,
         options={"key": "/api/datasets/image?key=graphs%2Fhas%20space.png", "filename": "out"},
         callback_url="http://spring/x",
-        callback_token="tok",
         bucket="sketch-download",
         settings=settings,
         backend=fake_storage,
@@ -128,7 +124,6 @@ async def test_jpeg_export_flattens_transparency_to_white(fake_storage, settings
         fmt=ChartExportFormat.JPEG,
         options={"key": source_key, "filename": "flat"},
         callback_url="http://spring/x",
-        callback_token="tok",
         bucket="sketch-download",
         settings=settings,
         backend=fake_storage,
@@ -150,7 +145,6 @@ async def test_grayscale_option_converts_image_mode(fake_storage, settings, capt
         fmt=ChartExportFormat.PNG,
         options={"key": source_key, "filename": "gray", "colorSpace": "Grayscale"},
         callback_url="http://spring/x",
-        callback_token="tok",
         bucket="sketch-download",
         settings=settings,
         backend=fake_storage,
@@ -167,7 +161,6 @@ async def test_missing_key_reports_failed(fake_storage, settings, captured_callb
         fmt=ChartExportFormat.PNG,
         options={"filename": "no-key"},
         callback_url="http://spring/x",
-        callback_token="tok",
         bucket="sketch-download",
         settings=settings,
         backend=fake_storage,
@@ -183,7 +176,6 @@ async def test_source_key_not_found_reports_failed_not_raises(fake_storage, sett
         fmt=ChartExportFormat.PNG,
         options={"key": "graphs/does-not-exist.png", "filename": "x"},
         callback_url="http://spring/x",
-        callback_token="tok",
         bucket="sketch-download",
         settings=settings,
         backend=fake_storage,
@@ -198,7 +190,6 @@ async def test_unsupported_format_reports_failed(fake_storage, settings, capture
         fmt="tiff",  # not a member of ChartExportFormat -- exercises the else branch directly
         options={},
         callback_url="http://spring/x",
-        callback_token="tok",
         bucket="sketch-download",
         settings=settings,
         backend=fake_storage,
@@ -208,24 +199,22 @@ async def test_unsupported_format_reports_failed(fake_storage, settings, capture
     assert "Unsupported format" in captured_callbacks[-1]["payload"]["error"]
 
 
-async def test_callback_uses_body_supplied_token_not_settings_token(fake_storage, settings, captured_callbacks):
-    """This route has no inbound auth header (see module docstring) -- the outbound callback
-    must authenticate with the CALLER-supplied token, not this service's own
-    EXPORT_CALLBACK_TOKEN, since the two can legitimately differ."""
-    assert settings.EXPORT_CALLBACK_TOKEN != "a-different-caller-supplied-token"
-
+async def test_callback_signs_itself_via_settings(fake_storage, settings, captured_callbacks):
+    """This route used to have no inbound auth and relied on a caller-supplied callback token
+    for the outbound leg (a pre-existing asymmetry, now closed -- see the router's module
+    docstring). It now signs its own callback exactly like every other export/thumbnail path:
+    report_progress is given `settings`, not a token, and mints one itself."""
     await run_export_job(
         job_id="job-10",
         fmt=ChartExportFormat.CSV,
         options={"columns": [], "data": []},
         callback_url="http://spring/x",
-        callback_token="a-different-caller-supplied-token",
         bucket="sketch-download",
         settings=settings,
         backend=fake_storage,
     )
 
-    assert captured_callbacks[-1]["token"] == "a-different-caller-supplied-token"
+    assert captured_callbacks[-1]["settings"] is settings
 
 
 async def test_no_callback_url_is_a_silent_noop(fake_storage, settings, captured_callbacks):
@@ -236,7 +225,6 @@ async def test_no_callback_url_is_a_silent_noop(fake_storage, settings, captured
         fmt=ChartExportFormat.CSV,
         options={"columns": ["a"], "data": [{"a": 1}]},
         callback_url=None,
-        callback_token=None,
         bucket="sketch-download",
         settings=settings,
         backend=fake_storage,

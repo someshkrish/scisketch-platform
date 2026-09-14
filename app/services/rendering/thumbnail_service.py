@@ -60,7 +60,7 @@ async def run_thumbnail_job(
                 sizeBytes=saved.size_bytes,
                 contentType=saved.content_type,
             ).model_dump(exclude_none=True),
-            token=settings.EXPORT_CALLBACK_TOKEN,
+            settings=settings,
         )
         logger.info("Thumbnail render for sketch %s finished successfully.", request.sketchId)
 
@@ -71,5 +71,5 @@ async def run_thumbnail_job(
             ThumbnailCallbackPayload(
                 sketchId=request.sketchId, status=JobStatus.FAILED, error=str(exc)
             ).model_dump(exclude_none=True),
-            token=settings.EXPORT_CALLBACK_TOKEN,
+            settings=settings,
         )

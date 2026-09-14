@@ -13,6 +13,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # env_file -> also look at env file for configuration
+    # extra="ignore" -> If the environment contains configuration variables that aren't defined in this Settings class, ignore them
 
     # ── Service ──────────────────────────────────────────────────────────
     PORT: int = 8100
@@ -20,13 +22,13 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "*"
     MAX_CONTENT_LENGTH_BYTES: int = 50 * 1024 * 1024
 
-    # ── Internal auth tokens (three distinct trust boundaries — never alias) ─
-    # x-internal-export-token, checked on /internal/exports and /internal/thumbnails.
-    EXPORT_NODE_INTERNAL_TOKEN: str = "secret_token"
-    # x-internal-token, checked on /process and /chart/*.
-    SCISKETCH_UTILS_TOKEN: str = "secret_token"
-    # x-internal-callback-token, sent BY this service TO Spring. Never checked inbound here.
-    EXPORT_CALLBACK_TOKEN: str | None = None
+    # ── Internal auth secrets (one per service identity — never alias) ─────
+    # Spring signs every outbound call to this service with this secret (x-internal-service-token
+    # on /internal/exports, /internal/thumbnails, /process, /chart/*, /chart/export-job); this
+    # service verifies against it. See app.services.security.service_identity.
+    SPRING_SERVICE_SECRET: str = "dev_spring_service_secret"
+    # This service signs its own callbacks to Spring with this secret; Spring verifies against it.
+    PLATFORM_SERVICE_SECRET: str = "dev_platform_service_secret"
 
     # ── Spring ───────────────────────────────────────────────────────────
     SPRING_APPLICATION_URL: str = "http://scisketch-server:8080"

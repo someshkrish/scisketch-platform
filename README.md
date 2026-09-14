@@ -82,7 +82,7 @@ internal call structure, so they stay valid regardless of internal refactors.
 
 ## Test coverage
 
-118 tests, all passing. What follows is every area with explicit test coverage, split into
+139 tests, all passing. What follows is every area with explicit test coverage, split into
 the **positive** (valid input / happy path) and **negative** (rejected input / error path /
 security boundary) cases each area's tests actually assert on.
 
@@ -90,10 +90,12 @@ security boundary) cases each area's tests actually assert on.
 
 - **Positive:** `/health` and `/` respond `200` with no auth header at all.
 
-### Internal-token auth (`tests/unit/test_auth_dependencies.py`, `tests/integration/test_exports_route.py`)
+### Internal service-identity auth (`tests/unit/test_service_identity.py`, `tests/unit/test_auth_dependencies.py`, `tests/integration/test_exports_route.py`)
 
-- **Positive:** the correct `x-internal-token` gets past the utils-token dependency (proven by absence of a `401`, not a full pipeline success).
-- **Negative:** missing `x-internal-token` → `401`; wrong `x-internal-token` value → `401`; missing `x-internal-export-token` → `401`; wrong `x-internal-export-token` value → `401`; a **correct** `x-internal-token` sent as the export-token header → `401` (proves the three internal secrets can never be accidentally aliased to each other during the merge).
+Every internal route is gated by one `require_caller(expected)` dependency, which verifies a signed, short-lived HMAC token (`x-internal-service-token`) via `app/services/security/service_identity.py` — not a static shared string. See `DOCUMENTATION.md` §7 for the token shape and the Java-side mirror (`ServiceIdentityTokenService`).
+
+- **Positive:** `issue_token`/`verify_token` round-trip the signed issuer; a correctly-signed, correct-issuer token gets past `require_caller` (proven by absence of a `401`, not a full pipeline success); a token built with a different field order/whitespace than this module's own serializer still verifies (cross-language interop — the signature covers whatever bytes were actually transmitted, not a re-serialized canonical form).
+- **Negative:** missing token → `401`; malformed token → `401`; wrong secret → `401`; tampered signature → `401`; tampered payload → `401`; expired token → `401`; a token signed with the **wrong service's own secret** (e.g. `PLATFORM_SERVICE_SECRET` presented as if Spring signed it) → `401` (proves the two secrets can never be accidentally aliased to each other).
 
 ### Image processing — `/process` (`tests/unit/test_image_processing.py`)
 
@@ -107,8 +109,8 @@ security boundary) cases each area's tests actually assert on.
 
 ### Chart export job — `/chart/export-job` (`tests/unit/test_export_job_service.py`, `tests/integration/test_chart_export_job_route.py`)
 
-- **Positive:** CSV export writes the right columns/rows to the caller-supplied bucket and reports `COMPLETED`; PNG export rescales an image by the requested DPI; a `?key=`-prefixed, URL-encoded source key (the exact shape a base64 chart response produces) is correctly unwrapped and decoded; JPEG export flattens a transparent source to a white background (JPEG has no alpha channel); `colorSpace: "Grayscale"` converts the output to single-channel; the route accepts requests with **no auth header at all** (a deliberate, documented asymmetry — Spring never sends one here) and always responds `202 {"status": "ACCEPTED"}` immediately; `format` is defaulted to `"png"` and lower-cased exactly like the original.
-- **Negative:** a missing `key` for a PNG/JPEG job reports `FAILED` with an explanatory error, not an unhandled exception; a source key that doesn't exist in storage reports `FAILED` rather than crashing the background task; an unsupported format string reports `FAILED`; a missing `jobId` in the request body → `422`; the outbound completion/failure callback is proven to use the **caller-supplied** `callbackToken` from the request body, never this service's own static `EXPORT_CALLBACK_TOKEN` setting (the two are allowed to differ, since this route has no inbound auth to derive a token from).
+- **Positive:** CSV export writes the right columns/rows to the caller-supplied bucket and reports `COMPLETED`; PNG export rescales an image by the requested DPI; a `?key=`-prefixed, URL-encoded source key (the exact shape a base64 chart response produces) is correctly unwrapped and decoded; JPEG export flattens a transparent source to a white background (JPEG has no alpha channel); `colorSpace: "Grayscale"` converts the output to single-channel; the route responds `202 {"status": "ACCEPTED"}` immediately; `format` is defaulted to `"png"` and lower-cased exactly like the original; the outbound completion/failure callback signs itself via `settings.PLATFORM_SERVICE_SECRET` like every other export/thumbnail path — this route used to have no inbound auth and relied on a caller-supplied body token instead, a pre-existing asymmetry that's now closed (see `DOCUMENTATION.md` §7).
+- **Negative:** this route now requires the same `require_caller` auth as every other internal route (no auth header → `401`) — the pre-existing no-auth gap is closed; a missing `key` for a PNG/JPEG job reports `FAILED` with an explanatory error, not an unhandled exception; a source key that doesn't exist in storage reports `FAILED` rather than crashing the background task; an unsupported format string reports `FAILED`; a missing `jobId` in the request body → `422`.
 
 ### Callback payload enforcement (`tests/unit/test_callback_schema_enforcement.py`)
 
@@ -126,12 +128,12 @@ catch an incomplete payload, `ExportCallbackPayload`/`ThumbnailCallbackPayload` 
 ### Export orchestration — `/internal/exports` (`tests/unit/test_export_service.py`, `tests/integration/test_exports_route.py`)
 
 - **Positive:** a successful PDF export reports callbacks in the exact sequence `RUNNING` → `COMPLETED`, with a `result` containing the right filename/content-type; a PPTX-format request dispatches to the PPTX rendering path (`render_pptx_slides`), not the PNG/PDF path; the route responds `202 {"accepted": true, "jobId": ...}` immediately and the renderer is confirmed to have actually run.
-- **Negative:** missing/wrong `x-internal-export-token` → `401`; a correct utils-token sent as the export-token → `401`; an invalid `format` value → `422`; an exporter that raises is caught and reported as a `FAILED` callback with the exception message, never left to crash the background task.
+- **Negative:** missing/malformed `x-internal-service-token` → `401`; a token signed with `PLATFORM_SERVICE_SECRET` (the wrong secret for this direction) → `401`; an invalid `format` value → `422`; an exporter that raises is caught and reported as a `FAILED` callback with the exception message, never left to crash the background task.
 
 ### Thumbnail orchestration — `/internal/thumbnails` (`tests/unit/test_thumbnail_service.py`, `tests/integration/test_thumbnails_route.py`)
 
 - **Positive:** slide-id resolution picks the first `layers[]` entry for a poster sketch, the first `slides[]` entry for a slide sketch, and falls back to `"poster-root"` when neither is present; a completed thumbnail job saves to `sketches/{userId}/{sketchId}/thumbnail.png` in the protein-assets bucket and reports `COMPLETED` with the right key/size/content-type; an explicit `customKey` overrides that default path; the route responds `202` immediately and the saved object is confirmed present in storage.
-- **Negative:** missing `x-internal-export-token` → `401`; a missing required field (`userId`) → `422`; a renderer failure is caught and reported as a `FAILED` callback rather than propagating.
+- **Negative:** missing `x-internal-service-token` → `401`; a missing required field (`userId`) → `422`; a renderer failure is caught and reported as a `FAILED` callback rather than propagating.
 
 ### Playwright rendering pipeline (`tests/unit/test_playwright_renderer.py`)
 
@@ -160,3 +162,17 @@ All against a fully mocked Playwright `Page`/`Context`/`Browser` chain — no re
 
 - **Positive:** a valid `http://` renderer URL is accepted; a public hostname/IP is not flagged as private; the explicitly-configured, trusted renderer host is allowed through the request filter; `data:`/`blob:` in-page URLs are allowed (they never hit the network).
 - **Negative:** a `file://` renderer URL is rejected outright; the cloud metadata IP (`169.254.169.254`) and `metadata.google.internal` are blocked; loopback/private/link-local IPv4 ranges (`127.0.0.1`, `10.x`, `172.16–31.x`, `192.168.x`, `169.254.x`) are flagged private; `file://` and `ftp://` outgoing requests are blocked; an arbitrary internal-looking host that is *not* the trusted renderer host is blocked; IPv6 loopback (`::1`), link-local (`fe80::`), and unique-local (`fd00::`) addresses are blocked — a case the original Node test suite never actually exercised, closed during this migration.
+
+### S3 storage backend — bucket creation (`tests/unit/test_s3_backend.py`)
+
+`ensure_bucket`'s original `except ClientError: pass` swallowed every S3 error uniformly, including real failures (bad credentials, permission denial) — not just the benign "bucket already exists" race its own comment claimed to handle. It now inspects the actual error code.
+
+- **Positive:** a fresh bucket creation succeeds and calls through cleanly; the two error codes S3/MinIO actually return for an already-existing bucket (`BucketAlreadyOwnedByYou`, `BucketAlreadyExists`) are swallowed, preserving idempotent bucket creation.
+- **Negative:** any other `ClientError` — `AccessDenied`, `InvalidAccessKeyId`, `SignatureDoesNotMatch`, or an empty/unrecognized code — now propagates instead of being silently discarded.
+
+### Global unhandled-exception handling (`tests/unit/test_main_error_handling.py`)
+
+Every route in this service returns a JSON error body on failure via `HTTPException`; previously an exception that wasn't already caught and converted somewhere had no such guarantee and would fall through to Starlette's bare default 500. A catch-all `@app.exception_handler(Exception)` in `app/main.py` now guarantees the same JSON shape and a server-side log for anything that reaches it.
+
+- **Positive:** an unhandled exception is logged with the request's method and path (asserted via `caplog`), so an on-call engineer can find it without a client-supplied trace ID.
+- **Negative:** the response body is always the fixed, generic `{"detail": "Internal server error"}` regardless of the underlying exception — the real exception message/type is never echoed back to the caller, even when it might contain internal detail.

@@ -1,8 +1,7 @@
 import os
 
-os.environ.setdefault("SCISKETCH_UTILS_TOKEN", "test-utils-token")
-os.environ.setdefault("EXPORT_NODE_INTERNAL_TOKEN", "test-export-token")
-os.environ.setdefault("EXPORT_CALLBACK_TOKEN", "test-callback-token")
+os.environ.setdefault("SPRING_SERVICE_SECRET", "test-spring-service-secret")
+os.environ.setdefault("PLATFORM_SERVICE_SECRET", "test-platform-service-secret")
 os.environ.setdefault("EXPORT_OUTPUT_MODE", "local")
 
 import pytest
@@ -14,6 +13,7 @@ from app.dependencies.storage import get_storage_backend
 from app.interfaces.renderer_port import RenderedSlide, RenderResult
 from app.interfaces.storage_backend import SavedObject, StorageBackend
 from app.main import app
+from app.services.security.service_identity import issue_token
 
 
 class FakeStorageBackend(StorageBackend):
@@ -108,10 +108,9 @@ def client(fake_storage: FakeStorageBackend, fake_renderer: FakeRenderer) -> Tes
 
 
 @pytest.fixture
-def utils_auth_headers(settings: Settings) -> dict:
-    return {"x-internal-token": settings.SCISKETCH_UTILS_TOKEN}
-
-
-@pytest.fixture
-def export_auth_headers(settings: Settings) -> dict:
-    return {"x-internal-export-token": settings.EXPORT_NODE_INTERNAL_TOKEN}
+def internal_auth_headers(settings: Settings) -> dict:
+    """Every internal route now expects the same caller (Spring) signed with the same secret --
+    a single fixture replaces the old utils_auth_headers/export_auth_headers pair, which existed
+    only because two separate static tokens used to gate the two route families."""
+    token = issue_token(settings.SPRING_SERVICE_SECRET, "scisketch-server")
+    return {"x-internal-service-token": token}

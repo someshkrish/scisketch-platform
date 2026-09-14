@@ -1,7 +1,7 @@
 from fastapi import APIRouter, BackgroundTasks, Depends
 
 from app.config import Settings, get_settings
-from app.dependencies.auth import require_export_token
+from app.dependencies.auth import require_caller
 from app.dependencies.renderer import get_renderer
 from app.dependencies.storage import get_storage_backend
 from app.interfaces.renderer_port import RendererPort
@@ -9,7 +9,7 @@ from app.interfaces.storage_backend import StorageBackend
 from app.schemas.thumbnail import ThumbnailRequest
 from app.services.rendering.thumbnail_service import run_thumbnail_job
 
-router = APIRouter(dependencies=[Depends(require_export_token)], tags=["thumbnails"])
+router = APIRouter(dependencies=[Depends(require_caller("scisketch-server"))], tags=["thumbnails"])
 
 
 @router.post("/internal/thumbnails", status_code=202)

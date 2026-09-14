@@ -27,7 +27,7 @@ logger = logging.getLogger("scisketch_platform.export")
 # Matches exportService.js's 5-minute max job timeout.
 JOB_TIMEOUT_SECONDS = 5 * 60
 
-
+# All parameters after * must be passed using their parameter names (keyword arguments) during invokation
 async def run_export_job(
     request: ExportRequest,
     *,
@@ -37,12 +37,11 @@ async def run_export_job(
 ) -> None:
     job_id = request.jobId
     callback_url = request.callbackUrl
-    callback_token = settings.EXPORT_CALLBACK_TOKEN
 
     await report_progress(
         callback_url,
         ExportCallbackPayload(jobId=job_id, status=JobStatus.RUNNING).model_dump(exclude_none=True),
-        token=callback_token,
+        settings=settings,
     )
 
     try:
@@ -71,7 +70,7 @@ async def run_export_job(
                     sizeBytes=saved_file.size_bytes,
                 ),
             ).model_dump(exclude_none=True),
-            token=callback_token,
+            settings=settings,
         )
         logger.info("Job %s completed successfully.", job_id)
 
@@ -82,7 +81,7 @@ async def run_export_job(
             ExportCallbackPayload(jobId=job_id, status=JobStatus.FAILED, error=str(exc)).model_dump(
                 exclude_none=True
             ),
-            token=callback_token,
+            settings=settings,
         )
 
 

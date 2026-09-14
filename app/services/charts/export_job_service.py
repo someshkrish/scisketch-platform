@@ -4,10 +4,9 @@ Kept as the same fire-and-forget shape as the original (no retry/persistence) �
 migration plan's Open Decisions on why a durable task queue is deliberately out of scope here.
 FastAPI `BackgroundTasks` is the same-process equivalent of Flask's raw `threading.Thread`.
 
-IMPORTANT: this route has no inbound auth header (confirmed: AnalyticsController-adjacent
-ExportService.java sends no token to /chart/export-job, only an in-body `callbackToken` used
-OUTBOUND). The outbound callback must use the body-supplied token, not this service's own
-`EXPORT_CALLBACK_TOKEN` setting — they can legitimately differ.
+The outbound callback signs itself via callback_client.report_progress(settings=...) like every
+other export/thumbnail path — no body-supplied callback token needed (that was a pre-existing
+asymmetry from before this route had its own inbound auth; see the router's module docstring).
 """
 from __future__ import annotations
 
@@ -36,7 +35,6 @@ async def run_export_job(
     fmt: ChartExportFormat,
     options: dict[str, Any],
     callback_url: str | None,
-    callback_token: str | None,
     bucket: str,
     settings: Settings,
     backend: StorageBackend,
@@ -67,7 +65,7 @@ async def run_export_job(
                         s3Key=s3_key, filename=filename, contentType="text/csv", sizeBytes=len(csv_bytes)
                     ),
                 ).model_dump(exclude_none=True),
-                token=callback_token,
+                settings=settings,
             )
 
         elif fmt in (ChartExportFormat.PNG, ChartExportFormat.JPEG):
@@ -125,7 +123,7 @@ async def run_export_job(
                         s3Key=s3_key, filename=filename, contentType=mimetype, sizeBytes=len(out_bytes)
                     ),
                 ).model_dump(exclude_none=True),
-                token=callback_token,
+                settings=settings,
             )
         else:
             raise ValueError(f"Unsupported format: {fmt}")
@@ -136,5 +134,5 @@ async def run_export_job(
             ExportCallbackPayload(jobId=job_id, status=JobStatus.FAILED, error=str(exc)).model_dump(
                 exclude_none=True
             ),
-            token=callback_token,
+            settings=settings,
         )

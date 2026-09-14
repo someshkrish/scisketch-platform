@@ -27,5 +27,4 @@ class ChartExportJobRequest(BaseModel):
         return v.lower() if isinstance(v, str) else v
     options: dict[str, Any] = Field(default_factory=dict)
     callbackUrl: str | None = None
-    callbackToken: str | None = None
     bucket: str = "sketch-download"

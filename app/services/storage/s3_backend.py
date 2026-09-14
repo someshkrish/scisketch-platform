@@ -31,12 +31,19 @@ class S3StorageBackend:
         self._settings = settings
         self._client = client or build_s3_client(settings)
 
+    # Error codes S3/MinIO return when the bucket already exists -- the two shapes of the same
+    # benign race both original services tolerated. Anything else (AccessDenied, expired/invalid
+    # credentials, a network-level ClientError, ...) is a real failure and must propagate, not be
+    # silently swallowed.
+    _BENIGN_ALREADY_EXISTS_CODES = frozenset({"BucketAlreadyOwnedByYou", "BucketAlreadyExists"})
+
     def ensure_bucket(self, bucket: str) -> None:
         try:
             self._client.create_bucket(Bucket=bucket)
-        except ClientError:
-            # Mirrors both original services: swallow "already exists"/permission-race errors.
-            pass
+        except ClientError as exc:
+            error_code = exc.response.get("Error", {}).get("Code", "")
+            if error_code not in self._BENIGN_ALREADY_EXISTS_CODES:
+                raise
 
     def save(self, *, bucket: str, key: str, data: bytes, content_type: str) -> SavedObject:
         self.ensure_bucket(bucket)

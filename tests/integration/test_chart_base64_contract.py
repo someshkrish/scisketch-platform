@@ -6,10 +6,10 @@ real URL parsing (see app/schemas/chart_response.py's docstring).
 from __future__ import annotations
 
 
-def test_chart_base64_response_contains_literal_key_equals_substring(client, utils_auth_headers, fake_storage, settings):
+def test_chart_base64_response_contains_literal_key_equals_substring(client, internal_auth_headers, fake_storage, settings):
     payload = {"data": [{"label": "A", "value": 1}, {"label": "B", "value": 2}]}
 
-    resp = client.post("/chart/bar/base64", json=payload, headers=utils_auth_headers)
+    resp = client.post("/chart/bar/base64", json=payload, headers=internal_auth_headers)
 
     assert resp.status_code == 200
     body = resp.json()

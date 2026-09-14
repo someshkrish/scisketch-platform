@@ -26,8 +26,8 @@ class FakeExporter:
 def captured_callbacks(monkeypatch):
     calls = []
 
-    async def fake_report_progress(callback_url, payload, *, token):
-        calls.append({"callback_url": callback_url, "payload": payload, "token": token})
+    async def fake_report_progress(callback_url, payload, *, settings):
+        calls.append({"callback_url": callback_url, "payload": payload, "settings": settings})
 
     monkeypatch.setattr(export_service, "report_progress", fake_report_progress)
     return calls
