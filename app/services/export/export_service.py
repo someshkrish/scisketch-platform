@@ -104,6 +104,7 @@ async def _do_export(request: ExportRequest, *, renderer: RendererPort):
             scene_graph=request.sceneGraph,
             slide_ids=request.slideIds,
             grayscale=options.colorSpace == "Grayscale",
+            dpi=options.dpi,
         )
     elif fmt in (ExportFormat.PNG, ExportFormat.IMAGES):
         result = await renderer.render_slides(

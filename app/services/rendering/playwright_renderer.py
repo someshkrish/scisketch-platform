@@ -58,6 +58,11 @@ MAX_TILE_PIXELS = 64_000_000
 # Per-slide render timeout in render_slides (playwrightRenderer.js: "180s max").
 SLIDE_TIMEOUT_SECONDS = 180
 
+
+def dpi_to_pixel_ratio(dpi: float) -> float:
+    """Single shared formula: export DPI → devicePixelRatio for canvas captures."""
+    return dpi / 96
+
 # Reload the page after this many tiles to flush Chromium's memory (Konva temp canvases).
 RELOAD_EVERY_N_TILES = 50
 
@@ -131,7 +136,7 @@ class PlaywrightRenderer:
 
         logger.info("Launching Chromium for export rendering...")
 
-        pixel_ratio = dpi / 96
+        pixel_ratio = dpi_to_pixel_ratio(dpi)
 
         img_format_upper = (img_format or "PNG").upper()
         is_jpeg = img_format_upper == "JPEG"
@@ -419,7 +424,7 @@ class PlaywrightRenderer:
     # render_pptx_slides
     # ------------------------------------------------------------------
     async def render_pptx_slides(
-        self, *, scene_graph: dict[str, Any], slide_ids: list[str], grayscale: bool
+        self, *, scene_graph: dict[str, Any], slide_ids: list[str], grayscale: bool, dpi: float
     ) -> RenderResult:
         settings = self._settings
         renderer_url = settings.FRONTEND_EXPORT_RENDERER_URL
@@ -457,12 +462,12 @@ class PlaywrightRenderer:
                     logger.info("Extracting XML for slide %d of %d...", i + 1, len(slide_ids))
 
                     slide_data = await page.evaluate(
-                        """async ({ id, gray }) => {
+                        """async ({ id, gray, pr }) => {
                             await window.scisketchExport.renderSlide(id);
                             await window.scisketchExport.waitUntilReady();
-                            return await window.scisketchExport.capturePptxSlide({ grayscale: gray });
+                            return await window.scisketchExport.capturePptxSlide({ grayscale: gray, pixelRatio: pr });
                         }""",
-                        {"id": slide_id, "gray": grayscale},
+                        {"id": slide_id, "gray": grayscale, "pr": dpi_to_pixel_ratio(dpi)},
                     )
 
                     media_files = [

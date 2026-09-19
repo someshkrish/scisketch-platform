@@ -107,3 +107,32 @@ async def test_pptx_format_dispatches_to_render_pptx_slides(
 
     assert len(fake_renderer.render_pptx_slides_calls) == 1
     assert len(fake_renderer.render_slides_calls) == 0
+    # Schema default (150) must reach the renderer, same as the PDF/PNG branches.
+    assert fake_renderer.render_pptx_slides_calls[0]["dpi"] == 150
+
+
+async def test_pptx_forwards_explicit_dpi_to_render_pptx_slides(
+    fake_renderer, fake_storage, settings, captured_callbacks, monkeypatch
+):
+    monkeypatch.setitem(export_service.EXPORTERS, ExportFormat.PPTX, FakeExporter(extension="pptx"))
+
+    request = ExportRequest(
+        jobId="job-4",
+        sketchId="sketch-1",
+        sceneGraph={},
+        format=ExportFormat.PPTX,
+        slideIds=["slide-1"],
+        options={"dpi": 300},
+    )
+
+    await run_export_job(request, renderer=fake_renderer, settings=settings, backend=fake_storage)
+
+    assert fake_renderer.render_pptx_slides_calls[0]["dpi"] == 300
+
+
+def test_dpi_to_pixel_ratio_matches_pdf_png_formula():
+    from app.services.rendering.playwright_renderer import dpi_to_pixel_ratio
+
+    assert dpi_to_pixel_ratio(96) == 1.0
+    assert dpi_to_pixel_ratio(150) == 150 / 96
+    assert dpi_to_pixel_ratio(300) == 3.125

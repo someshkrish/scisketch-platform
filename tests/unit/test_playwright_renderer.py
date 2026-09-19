@@ -98,6 +98,7 @@ class FakePage:
         self.canvas_info = canvas_info
         self.reload_calls = 0
         self.evaluate_scripts: list[str] = []
+        self.evaluate_args: list = []
         self.captured_formats: list[str] = []
 
     def on(self, event, handler):
@@ -114,6 +115,7 @@ class FakePage:
 
     async def evaluate(self, script, arg=None):
         self.evaluate_scripts.append(script)
+        self.evaluate_args.append(arg)
 
         if "getCanvasInfo" in script:
             return self.canvas_info
@@ -257,7 +259,7 @@ async def test_render_pptx_slides_dispatches_capture_pptx_slide(settings, monkey
 
     class PptxAwarePage(FakePage):
         async def evaluate(self, script, arg=None):
-            self.evaluate_scripts.append(script)
+            await super().evaluate(script, arg)
             if "capturePptxSlide" in script:
                 return {"xml": "<sld/>", "mediaFiles": []}
             return None
@@ -266,12 +268,14 @@ async def test_render_pptx_slides_dispatches_capture_pptx_slide(settings, monkey
     _patch_playwright(monkeypatch, pptx_page)
 
     result = await PlaywrightRenderer(settings).render_pptx_slides(
-        scene_graph={"slides": [{"id": "slide-1"}]}, slide_ids=["slide-1"], grayscale=False
+        scene_graph={"slides": [{"id": "slide-1"}]}, slide_ids=["slide-1"], grayscale=False, dpi=300
     )
 
     assert len(result.slides) == 1
     assert result.slides[0].pptx_xml == "<sld/>"
     assert any("networkidle" not in s for s in pptx_page.evaluate_scripts)  # sanity: evaluate calls recorded
+    # The pixel ratio reaching the browser must be dpi/96, same formula as PDF/PNG captures.
+    assert pptx_page.evaluate_args[-1] == {"id": "slide-1", "gray": False, "pr": 300 / 96}
 
 
 async def test_capture_thumbnail_returns_decoded_png_bytes(settings, monkeypatch):

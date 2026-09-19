@@ -81,7 +81,7 @@ class RendererPort(Protocol):
         ...
 
     async def render_pptx_slides(
-        self, *, scene_graph: dict[str, Any], slide_ids: list[str], grayscale: bool
+        self, *, scene_graph: dict[str, Any], slide_ids: list[str], grayscale: bool, dpi: float
     ) -> RenderResult:
         """Drives window.scisketchExport.capturePptxSlide() per slide."""
         ...
