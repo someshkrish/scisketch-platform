@@ -63,6 +63,10 @@ def dpi_to_pixel_ratio(dpi: float) -> float:
     """Single shared formula: export DPI → devicePixelRatio for canvas captures."""
     return dpi / 96
 
+# Docker gives containers a 64 MB /dev/shm by default; Chromium rasterizing a busy slide overruns it and
+# the page dies with "Target crashed". Backing shared memory with /tmp instead avoids that everywhere.
+_CHROMIUM_ARGS = ["--disable-dev-shm-usage"]
+
 # Reload the page after this many tiles to flush Chromium's memory (Konva temp canvases).
 RELOAD_EVERY_N_TILES = 50
 
@@ -157,7 +161,7 @@ class PlaywrightRenderer:
         slides: list[RenderedSlide] = []
 
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True, args=["--js-flags=--expose-gc"])
+            browser = await pw.chromium.launch(headless=True, args=["--js-flags=--expose-gc", *_CHROMIUM_ARGS])
             try:
                 context = await browser.new_context(viewport={"width": 1920, "height": 1080})
                 await _apply_ssrf_guard(context, allowed_host)
@@ -435,7 +439,7 @@ class PlaywrightRenderer:
         slides: list[RenderedSlide] = []
 
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True)
+            browser = await pw.chromium.launch(headless=True, args=_CHROMIUM_ARGS)
             try:
                 context = await browser.new_context(viewport={"width": 1920, "height": 1080})
                 await _apply_ssrf_guard(context, allowed_host)
@@ -492,6 +496,8 @@ class PlaywrightRenderer:
                             logical_height=1080,
                             pptx_xml=slide_data.get("xml"),
                             pptx_media=media_files,
+                            pptx_emu_w=slide_data.get("emuW"),
+                            pptx_emu_h=slide_data.get("emuH"),
                         )
                     )
 
@@ -519,7 +525,7 @@ class PlaywrightRenderer:
         logger.info("Launching Playwright Chromium for slide %s thumbnail render...", slide_id)
 
         async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True)
+            browser = await pw.chromium.launch(headless=True, args=_CHROMIUM_ARGS)
             try:
                 context = await browser.new_context(viewport={"width": 1024, "height": 768})
                 await _apply_ssrf_guard(context, allowed_host)

@@ -59,6 +59,7 @@ class FakeBrowser:
         self._page = page
         self.close_calls = 0
         self.route_calls: list = []
+        self.launch_kwargs: list = []
 
     async def new_context(self, **kwargs):
         return FakeContext(self._page, self.route_calls)
@@ -72,6 +73,7 @@ class FakeChromium:
         self._browser = browser
 
     async def launch(self, **kwargs):
+        self._browser.launch_kwargs.append(kwargs)
         return self._browser
 
 
@@ -316,3 +318,34 @@ async def test_capture_thumbnail_applies_ssrf_guard(settings, monkeypatch):
     )
 
     assert browser.route_calls == ["**/*"]
+
+
+async def test_every_rendering_path_launches_chromium_without_relying_on_dev_shm(settings, monkeypatch):
+    """Docker's default 64 MB /dev/shm makes Chromium crash ("Target crashed") on busy slides, so all
+    three rendering paths must launch it with --disable-dev-shm-usage."""
+
+    class AnyPage(FakePage):
+        async def evaluate(self, script, arg=None):
+            await super().evaluate(script, arg)
+            if "capturePptxSlide" in script:
+                return {"xml": "<sld/>", "mediaFiles": []}
+            if "capturePng" in script:
+                return {"dataUrl": f"data:image/png;base64,{PNG_B64}"}
+            return None
+
+    page = AnyPage(canvas_info={"needsTiling": False, "logicalWidth": 100, "logicalHeight": 100, "tiles": []})
+    browser = _patch_playwright(monkeypatch, page)
+    renderer = PlaywrightRenderer(settings)
+
+    await renderer.render_pptx_slides(scene_graph={"slides": [{"id": "s"}]}, slide_ids=["s"], grayscale=False, dpi=150)
+    await renderer.capture_thumbnail(scene_graph={"layers": [{"id": "s"}]}, slide_id="s", pixel_ratio=0.25)
+    try:
+        await renderer.render_slides(scene_graph={"slides": [{"id": "s"}]}, slide_ids=["s"], dpi=96,
+                                     img_format="PNG", pdf_quality=None, for_pdf=False, color_space="RGB (Screen)")
+    except Exception:  # noqa: BLE001 - only the launch arguments matter here
+        pass
+
+    assert len(browser.launch_kwargs) == 3
+    for kwargs in browser.launch_kwargs:
+        assert "--disable-dev-shm-usage" in kwargs["args"]
+

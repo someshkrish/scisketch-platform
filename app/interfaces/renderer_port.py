@@ -49,6 +49,10 @@ class RenderedSlide(BaseModel):
     physical_width: int | None = None
     physical_height: int | None = None
     tiles: list[RenderedTile] = []
+    # Only populated by render_pptx_slides(): the slide's real page size in EMU, so the deck's page
+    # matches the coordinates the frontend generated (falls back to the fixed 1920x1080 page).
+    pptx_emu_w: int | None = None
+    pptx_emu_h: int | None = None
     # Only populated by render_pptx_slides(): frontend-generated OOXML + media for this slide.
     pptx_xml: str | None = None
     pptx_media: list["PptxMediaFile"] = []

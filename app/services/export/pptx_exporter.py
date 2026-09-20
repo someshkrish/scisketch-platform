@@ -18,6 +18,7 @@ from __future__ import annotations
 import io
 import logging
 import zipfile
+from pathlib import Path
 
 from app.interfaces.exporter_port import ExportContext, ExportedFile
 from app.interfaces.renderer_port import RenderResult
@@ -30,25 +31,39 @@ EMU_W = round((1920 / 96) * 914400)
 EMU_H = round((1080 / 96) * 914400)
 
 
+_BASE_DIR = Path(__file__).parent / "pptx_base"
+
+
+def _base_parts() -> list[tuple[str, bytes]]:
+    return [
+        (path.relative_to(_BASE_DIR).as_posix(), path.read_bytes())
+        for path in sorted(_BASE_DIR.rglob("*"))
+        if path.is_file()
+    ]
+
+
 class PptxExporter:
     async def assemble(self, result: RenderResult, ctx: ExportContext) -> ExportedFile:
         slides = result.slides
         n = len(slides)
+        # One page size for the whole deck: the first slide's real size when the frontend reported it
+        # (sketch slides share one canvas size), else the fixed 1920x1080 page.
+        emu_w = next((sl.pptx_emu_w for sl in slides if sl.pptx_emu_w and sl.pptx_emu_w > 0), EMU_W)
+        emu_h = next((sl.pptx_emu_h for sl in slides if sl.pptx_emu_h and sl.pptx_emu_h > 0), EMU_H)
         logger.info("Building editable PPTX with %d slides...", n)
 
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
             zf.writestr("[Content_Types].xml", templates.pptx_content_types(n))
             zf.writestr("_rels/.rels", templates.PPTX_PKG_RELS)
-            zf.writestr("ppt/presentation.xml", templates.pptx_presentation(n, EMU_W, EMU_H))
+            zf.writestr("docProps/core.xml", templates.PPTX_CORE_PROPS)
+            zf.writestr("docProps/app.xml", templates.pptx_app_props(n))
+            zf.writestr("ppt/presentation.xml", templates.pptx_presentation(n, emu_w, emu_h))
             zf.writestr("ppt/_rels/presentation.xml.rels", templates.pptx_presentation_rels(n))
-            zf.writestr("ppt/presProps.xml", templates.PPTX_PRESPROPS)
-            zf.writestr("ppt/viewProps.xml", templates.PPTX_VIEWPROPS)
-            zf.writestr("ppt/theme/theme1.xml", templates.PPTX_THEME)
-            zf.writestr("ppt/slideMasters/slideMaster1.xml", templates.pptx_slide_master(EMU_W, EMU_H))
-            zf.writestr("ppt/slideMasters/_rels/slideMaster1.xml.rels", templates.PPTX_SLIDE_MASTER_RELS)
-            zf.writestr("ppt/slideLayouts/slideLayout1.xml", templates.pptx_slide_layout(EMU_W, EMU_H))
-            zf.writestr("ppt/slideLayouts/_rels/slideLayout1.xml.rels", templates.PPTX_SLIDE_LAYOUT_RELS)
+            # Master, layouts, theme, presProps/viewProps/tableStyles: a known-good base package
+            # (PowerPoint validates these strictly; hand-written variants were rejected).
+            for name, data in _base_parts():
+                zf.writestr(name, data)
 
             for i, slide in enumerate(slides):
                 slide_index = i + 1
@@ -59,7 +74,7 @@ class PptxExporter:
                     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
                     '  <Relationship Id="rId1"\n'
                     '    Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout"\n'
-                    '    Target="../slideLayouts/slideLayout1.xml"/>\n'
+                    '    Target="../slideLayouts/slideLayout7.xml"/>\n'
                 )
 
                 for media in slide.pptx_media:
