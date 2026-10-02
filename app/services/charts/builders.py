@@ -1418,13 +1418,15 @@ def build_doseresponse_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
             p0 = [y_min, y_max, np.median(log_x), 1.0]
 
             popt = None
-            try:
-                popt, _ = curve_fit(log_logistic4, log_x, y_vals, p0=p0, bounds=bounds, maxfev=10000)
-            except Exception:
+            # A 4-parameter logistic needs at least 4 points; fewer gives a meaningless fit
+            if len(df_g) >= 4:
                 try:
-                    popt, _ = curve_fit(log_logistic4, log_x, y_vals, p0=p0, maxfev=5000)
+                    popt, _ = curve_fit(log_logistic4, log_x, y_vals, p0=p0, bounds=bounds, maxfev=10000)
                 except Exception:
-                    popt = None
+                    try:
+                        popt, _ = curve_fit(log_logistic4, log_x, y_vals, p0=p0, maxfev=5000)
+                    except Exception:
+                        popt = None
 
             color = palette[i % len(palette)]
             label_suffix = ""
@@ -1456,13 +1458,14 @@ def build_doseresponse_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
         p0 = [y_min, y_max, np.median(log_x), 1.0]
 
         popt = None
-        try:
-            popt, _ = curve_fit(log_logistic4, log_x, y_vals, p0=p0, bounds=bounds, maxfev=10000)
-        except Exception:
+        if len(df) >= 4:  # 4PL has 4 parameters; fewer points can't be fitted meaningfully
             try:
-                popt, _ = curve_fit(log_logistic4, log_x, y_vals, p0=p0, maxfev=5000)
+                popt, _ = curve_fit(log_logistic4, log_x, y_vals, p0=p0, bounds=bounds, maxfev=10000)
             except Exception:
-                popt = None
+                try:
+                    popt, _ = curve_fit(log_logistic4, log_x, y_vals, p0=p0, maxfev=5000)
+                except Exception:
+                    popt = None
 
         color = palette[0]
         label = "Data Points"
