@@ -24,10 +24,22 @@ independently revertible until cutover:
 | 25 `/chart/*/base64` chart-rendering endpoints | Done |
 | `/chart/export-job` | Done |
 | `/internal/exports`, `/internal/thumbnails` (Playwright rendering + PDF/PPTX/image export, SSRF-guarded on all three rendering paths) | Done |
+| `POST /internal/slides/render`, `POST /internal/charts/render` (synchronous one-image renders for the import feature, return `image/png`; see below) | Done (new, not part of the original migration) |
 
 `scisketch-server` still points at the original `scisketch-utils`/`node-microservice`
 containers in the main dev compose file — nothing routes to this service by default. See
 "Local development" below for the separate compose file used to try the cutover.
+
+## Synchronous render endpoints (import feature)
+
+Added for `scisketch-server`'s image import (`docs/graph-image-wiring/IMPLEMENTATION.md`). Internal-only (same signed-token caller check as every other route), they answer with raw PNG bytes so Spring stores the file itself under the importing user.
+
+| Endpoint | Body | Notes |
+|---|---|---|
+| `POST /internal/slides/render` | `{sceneGraph, slideId, dpi}` (`0 < dpi <= 600`, default 96 = the slide's native pixel size, fractional values allowed) | Same pipeline as "Export PNG": `RendererPort.render_slides` then `ImageExporter` (tiles very large canvases and stitches them), so the output equals exporting that slide at that dpi. 422 when nothing rendered. |
+| `POST /internal/charts/render` | `{chartType, body, dpi}` (`72 <= dpi <= 600`, default 150) | `body` is exactly what `/chart/{type}/base64` takes. The chart is **re-drawn from the data** at that dpi (not resized): `app/services/charts/style.py` reads the dpi from the `render_dpi` ContextVar in `save_fig_to_bytes` (every builder ends there; the seaborn clustermap saves through its own `savefig` and reads the same value), so no builder changed. Default 150 keeps every existing caller identical. 404 unknown chart type, 422 builder failure. |
+
+The service does not hot-reload: restart its container after changing `app/`.
 
 ## Architecture
 

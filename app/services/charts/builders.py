@@ -28,6 +28,7 @@ from app.services.charts.style import (
     PALETTE,  # noqa: F401 - re-exported for parity with graphs.py's module surface
     apply_legend,
     apply_prism_style,
+    current_render_dpi,
     darken_color,
     resolve_palette,
     save_fig_to_bytes,
@@ -1616,7 +1617,7 @@ def build_clusteredheatmap_chart_bytes(req_data: dict, fmt: str = "png") -> byte
 
     import io
     buf = io.BytesIO()
-    g.savefig(buf, format=fmt, bbox_inches="tight", transparent=(bg == "transparent"), dpi=150)
+    g.savefig(buf, format=fmt, bbox_inches="tight", transparent=(bg == "transparent"), dpi=current_render_dpi())
     plt.close(g.fig)
     return buf.getvalue()
 

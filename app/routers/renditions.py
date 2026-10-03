@@ -1,0 +1,47 @@
+"""POST /internal/slides/render and POST /internal/charts/render -- synchronous single-image
+renders for Spring's import feature (see app/services/rendering/render_service.py).
+
+Both answer with the raw PNG bytes (`image/png`) so Spring can store the file itself under the
+importing user, rather than this service writing an object Spring would then have to find and
+register. Both are internal-only: the same signed-token caller check as every other route here.
+"""
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Response
+
+from app.dependencies.auth import require_caller
+from app.dependencies.renderer import get_renderer
+from app.interfaces.renderer_port import RendererPort
+from app.schemas.rendition import ChartRenderRequest, SlideRenderRequest
+from app.services.rendering.render_service import UnknownChartType, render_chart_png, render_slide_png
+
+logger = logging.getLogger("scisketch_platform.rendering.renditions")
+
+router = APIRouter(dependencies=[Depends(require_caller("scisketch-server"))], tags=["renditions"])
+
+
+@router.post("/internal/slides/render", response_class=Response, responses={200: {"content": {"image/png": {}}}})
+async def render_slide(body: SlideRenderRequest, renderer: RendererPort = Depends(get_renderer)) -> Response:
+    try:
+        png = await render_slide_png(
+            renderer=renderer, scene_graph=body.sceneGraph, slide_id=body.slideId, dpi=body.dpi
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return Response(content=png, media_type="image/png")
+
+
+# A plain `def` (not async): matplotlib is CPU-bound and blocking, so FastAPI runs it in its
+# threadpool, the same as the existing /chart/{type}/base64 route.
+@router.post("/internal/charts/render", response_class=Response, responses={200: {"content": {"image/png": {}}}})
+def render_chart(body: ChartRenderRequest) -> Response:
+    try:
+        png = render_chart_png(chart_type=body.chartType, body=body.body, dpi=body.dpi)
+    except UnknownChartType as exc:
+        raise HTTPException(status_code=404, detail="Not Found") from exc
+    except Exception as exc:  # noqa: BLE001 - same shape as the base64 route: builder failure -> 422/500 detail
+        logger.exception("Failed to render chart type=%s", body.chartType)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return Response(content=png, media_type="image/png")

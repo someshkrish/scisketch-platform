@@ -6,6 +6,8 @@ is what makes a faithful per-builder port possible.
 from __future__ import annotations
 
 import colorsys
+import contextlib
+import contextvars
 import io
 import logging
 import math
@@ -211,13 +213,42 @@ def apply_legend(ax, style: dict = None):
         log.warning("Failed to apply custom legend styling: %s", e)
 
 
+# Output resolution of the PNG every chart builder produces. All 25 builders end in
+# save_fig_to_bytes, so reading the dpi from a ContextVar here changes the resolution of every
+# chart type without touching any builder. Default 150 = the historical behavior, so every
+# existing caller is unaffected. Set (and always reset) only through `render_dpi_override`.
+#
+# Pixels scale linearly with dpi because figure sizes are in inches and text sizes are in
+# points: a chart rendered at 300 dpi is the same layout as at 150, with twice the pixels, drawn
+# from the data (sharp text and lines), not a resized raster.
+DEFAULT_RENDER_DPI = 150
+_render_dpi: contextvars.ContextVar[int] = contextvars.ContextVar("render_dpi", default=DEFAULT_RENDER_DPI)
+
+
+@contextlib.contextmanager
+def render_dpi_override(dpi: int):
+    """Renders every chart built inside the `with` block at `dpi`. Scoped to the current context
+    (one request / one thread), so concurrent requests with different dpi never interfere."""
+    token = _render_dpi.set(int(dpi))
+    try:
+        yield
+    finally:
+        _render_dpi.reset(token)
+
+
+def current_render_dpi() -> int:
+    """The dpi charts built in this context are saved at (150 unless inside `render_dpi_override`)."""
+    return _render_dpi.get()
+
+
 def save_fig_to_bytes(fig, fmt="png", bg_color="transparent") -> bytes:
     buf = io.BytesIO()
+    dpi = _render_dpi.get()
     if bg_color == "transparent":
         fig.patch.set_facecolor("none")
-        fig.savefig(buf, format=fmt, bbox_inches="tight", facecolor="none", edgecolor="none", transparent=False, dpi=150)
+        fig.savefig(buf, format=fmt, bbox_inches="tight", facecolor="none", edgecolor="none", transparent=False, dpi=dpi)
     else:
-        fig.savefig(buf, format=fmt, bbox_inches="tight", facecolor=bg_color, dpi=150)
+        fig.savefig(buf, format=fmt, bbox_inches="tight", facecolor=bg_color, dpi=dpi)
     plt.close(fig)
     buf.seek(0)
     return buf.read()
