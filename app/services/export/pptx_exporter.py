@@ -65,6 +65,7 @@ class PptxExporter:
             for name, data in _base_parts():
                 zf.writestr(name, data)
 
+            media_count = 0
             for i, slide in enumerate(slides):
                 slide_index = i + 1
                 zf.writestr(f"ppt/slides/slide{slide_index}.xml", slide.pptx_xml or "")
@@ -78,11 +79,18 @@ class PptxExporter:
                 )
 
                 for media in slide.pptx_media:
-                    zf.writestr(f"ppt/media/{media.name}", media.data)
+                    # The frontend numbers media per slide (image1.png on every slide), but
+                    # ppt/media/ is one flat folder for the whole package. Writing the same
+                    # name twice gives duplicate zip entries, which PowerPoint (web) rejects
+                    # as corrupt. Slide XML refers to images by r_id only, so rename freely.
+                    media_count += 1
+                    ext = media.name.rsplit(".", 1)[-1] if "." in media.name else "png"
+                    unique_name = f"image{media_count}.{ext}"
+                    zf.writestr(f"ppt/media/{unique_name}", media.data)
                     rels_xml += (
                         f'  <Relationship Id="{media.r_id}" '
                         "Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" "
-                        f'Target="../media/{media.name}"/>\n'
+                        f'Target="../media/{unique_name}"/>\n'
                     )
 
                 rels_xml += "</Relationships>"

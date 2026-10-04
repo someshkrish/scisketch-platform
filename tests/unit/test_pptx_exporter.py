@@ -97,6 +97,39 @@ async def test_pptx_slide_xml_and_media_are_written_with_relationships():
         assert "../media/image1.png" in rels
 
 
+async def test_pptx_media_names_are_unique_across_slides():
+    """The frontend names media per slide (image1.png on every slide). ppt/media/ is flat, so
+    reusing a name wrote duplicate zip entries -- PowerPoint on the web refuses such a file
+    ("we can't open this presentation") and a tolerant reader shows the wrong picture."""
+    import collections
+    import re
+
+    from app.interfaces.renderer_port import PptxMediaFile
+
+    def slide(n: int, payloads: list[bytes]) -> RenderedSlide:
+        return RenderedSlide(
+            slide_id=f"slide-{n}",
+            title=f"Slide {n}",
+            logical_width=1920,
+            logical_height=1080,
+            pptx_xml="<p:sld/>",
+            pptx_media=[
+                PptxMediaFile(name=f"image{k + 1}.png", r_id=f"rId{k + 2}", data=d)
+                for k, d in enumerate(payloads)
+            ],
+        )
+
+    exported = await _export([slide(1, [b"A1"]), slide(2, [b"B1", b"B2"])])
+
+    with zipfile.ZipFile(io.BytesIO(exported.buffer)) as zf:
+        names = zf.namelist()
+        assert [n for n, c in collections.Counter(names).items() if c > 1] == []
+        for slide_no, expected in ((1, [b"A1"]), (2, [b"B1", b"B2"])):
+            rels = zf.read(f"ppt/slides/_rels/slide{slide_no}.xml.rels").decode()
+            targets = re.findall(r'Target="\.\./media/([^"]+)"', rels)
+            assert [zf.read(f"ppt/media/{t}") for t in targets] == expected
+
+
 def _sld_size(buffer: bytes) -> tuple[int, int]:
     import re
 

@@ -15,9 +15,9 @@ Ported behavior, preserved exactly:
     this reloads exactly twice (at tiles 50 and 100), never on the very last tile.
   - render_slides forces PNG (never JPEG) whenever `for_pdf` is set, regardless of
     `pdf_quality`, because JPEG has no alpha channel and a transparent canvas would corrupt.
-  - render_slides uses `page.goto(..., wait_until="domcontentloaded")`; render_pptx_slides
-    uses `wait_until="networkidle"` -- this is the original's own inconsistency between the
-    two functions, carried forward rather than "fixed" silently.
+  - (Deliberate deviation) render_pptx_slides uses `wait_until="domcontentloaded"` like
+    render_slides, NOT the original's `networkidle`, which times out on /export-renderer
+    (unread 401 bodies from the auth bootstrap keep requests in flight).
 
 SSRF guard applied on ALL THREE rendering paths, including capture_thumbnail. The original
 Node source (thumbnailService.js) never applied this guard to thumbnail capture -- a real,
@@ -447,9 +447,12 @@ class PlaywrightRenderer:
                 page.on("console", _log_console_message)
                 page.on("pageerror", _log_page_error)
 
-                # Deliberately `networkidle` here vs. `domcontentloaded` in render_slides --
-                # an inconsistency inherited verbatim from the Node source, not introduced.
-                await page.goto(renderer_url, wait_until="networkidle", timeout=30000)
+                # `domcontentloaded`, same as render_slides. The Node original used
+                # `networkidle`, but that never fires on /export-renderer: the anonymous
+                # app bootstrap's GET /auth/v1/me and /auth/v1/preferences 401 and the client
+                # throws without reading the body, so Chromium keeps them "in flight" and the
+                # goto times out after 30s. The wait_for_function below is the real readiness gate.
+                await page.goto(renderer_url, wait_until="domcontentloaded", timeout=30000)
 
                 try:
                     await page.wait_for_function("() => !!window.scisketchExport", timeout=15000)
