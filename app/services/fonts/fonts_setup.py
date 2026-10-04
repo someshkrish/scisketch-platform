@@ -23,7 +23,24 @@ FONT_MAP = {
     "roboto": "Roboto",
     "source code pro": "Source Code Pro ExtraLight",
     "helvetica": "Arimo",
+    "arial": "Arimo",
+    "arimo": "Arimo",
 }
+
+# The default look for every chart. Figures in Nature, Science, Cell and most journals ask for Arial or Helvetica, and
+# GraphPad Prism defaults to Arial. Arimo is the open-source font with Arial's exact metrics (the same letter widths and
+# line breaks), so charts look like the journals' figures and can be edited in Illustrator with Arial. It is bundled in
+# assets/, so the look does not depend on what the server has installed.
+DEFAULT_FAMILY = "Arimo"
+
+# The bundled files are Latin-only subsets (no Greek letters, no >= or <=), so glyphs they lack come from here, in order,
+# when the font is installed: Liberation Sans (Arial-metric, full Greek) if the system has it, then DejaVu Sans, which
+# matplotlib always ships.
+GLYPH_FALLBACKS = ["Liberation Sans", "DejaVu Sans"]
+
+# Families matplotlib resolves itself.
+_GENERIC_FAMILIES = {"serif", "monospace", "cursive", "fantasy"}
+_DEFAULT_ALIASES = {"", "sans-serif", "sans serif", "sans"}
 
 
 def register_existing_fonts() -> None:
@@ -88,3 +105,38 @@ def setup_fonts_async() -> None:
             download_and_register_google_font(family)
 
     threading.Thread(target=_worker, daemon=True).start()
+
+
+def _installed_families() -> set:
+    return {f.name for f in font_manager.fontManager.ttflist}
+
+
+def resolve_font_family(name=None):
+    """The font family (or fallback list) a chart should draw its text with.
+
+    No choice, or the editor's "Sans-serif (default)", gives Arimo (Arial-compatible). A named font gives that font, with
+    the same glyph fallbacks, so Greek letters and comparison signs still draw when the chosen font lacks them. A list is
+    only ever made of fonts that are installed (asking matplotlib for a missing one logs a warning on every chart).
+    """
+    key = (name or "").strip().lower()
+    if key in _GENERIC_FAMILIES:
+        return key
+    installed = _installed_families()
+    wanted = [DEFAULT_FAMILY] if key in _DEFAULT_ALIASES else [FONT_MAP.get(key, name.strip()), name.strip()]
+    stack = []
+    for family in wanted + GLYPH_FALLBACKS:
+        if family in installed and family not in stack:
+            stack.append(family)
+    return stack or "sans-serif"
+
+
+def apply_default_font() -> None:
+    """Makes the default family matplotlib's own default, for any text a chart does not give a family explicitly."""
+    import matplotlib
+    matplotlib.rcParams["font.family"] = resolve_font_family(None)
+
+
+def setup_fonts() -> None:
+    """Registers the bundled fonts and sets the default. Synchronous and offline: call it once at startup."""
+    register_existing_fonts()
+    apply_default_font()

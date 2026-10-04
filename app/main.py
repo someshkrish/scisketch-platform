@@ -5,12 +5,17 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
+from app.services.fonts.fonts_setup import setup_fonts
 from app.routers import chart_export_job, charts, exports, health, image_processing, renditions, thumbnails
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("scisketch_platform")
 
 settings = get_settings()
+
+# Register the bundled chart fonts (Arimo, Roboto, Source Code Pro) and make Arial-compatible Arimo the default for every chart.
+# Without this the font names the editor offers are not known to matplotlib and every chart falls back to DejaVu Sans.
+setup_fonts()
 
 app = FastAPI(title="SciSketch Platform")
 

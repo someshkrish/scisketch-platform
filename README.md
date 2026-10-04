@@ -58,6 +58,19 @@ The service does not hot-reload: restart its container after changing `app/`.
   define the shape; open models (`extra="allow"` + explicit fields for known keys) where
   Spring forwards arbitrary per-chart-type bodies it never itself validates.
 
+## Chart look defaults
+
+How a chart looks when the request names no style (`style` in the `/chart/{type}/base64` body; see `app/services/charts/style.py` and `app/services/fonts/fonts_setup.py`):
+
+- **Font.** Arimo, the open-source font with Arial's exact metrics (journals such as Nature, Science and Cell ask for Arial/Helvetica in figures; GraphPad Prism defaults to Arial). The bundled TTFs in `app/services/fonts/assets/` are **registered at startup** (`setup_fonts()` in `app/main.py`; before this nothing registered them, so the editor's Roboto / Helvetica choices silently drew in DejaVu Sans) and `font.family` is set to Arimo for any text a builder gives no family. A named font (`style.font_family`: `Roboto`, `Helvetica`, `Source Code Pro`, `DejaVu Sans`, `serif`, `monospace`, ...) goes through `resolve_font_family`, which always appends glyph fallbacks (Liberation Sans if installed, then DejaVu Sans) because the bundled files are Latin-only subsets with no Greek letters or `>=` / `<=`: a title like "Pearson Δctrl, α ≥ 2 µM" draws correctly instead of with empty boxes. Only installed fonts are listed (asking matplotlib for a missing one logs a warning on every chart).
+- **Bar colour.** A one-series bar/column/barh chart draws every bar in one colour unless `style.colors` has two or more entries (an item's own `color` still wins). Grouped charts keep one colour per series.
+- **Bar value labels** show three significant figures (`format_value_label`: 0.15, 12.3, 312) at the tick font size minus one.
+- **Palettes grow with the chart** (`resolve_palette(style, n)` / `expand_palette` in `style.py`). A theme is a handful of colours (the editor's have five), so a chart with more series, bars or slices used to repeat colours and show identical legend swatches. Builders whose colour count grows with the data (grouped and per-bar bar charts, barh, line, scatter / mean-point, pie, mixed traces) now ask for exactly n colours: a categorical theme keeps its own first n colours, and when n is larger the colours are interpolated through the theme in OKLab (a perceptual space, so the steps look even; the theme's end colours are kept). A theme that is a steady light-to-dark ramp of one hue (the editor's `mono_*` themes, detected by lightness) is spread evenly over the ramp for any n, and a one-colour theme gives shades of it. Called without `n` the list comes back unchanged. Other builders still cycle `palette[i % len]`.
+- **Crowded tick labels** (`fit_tick_labels` in `style.py`, run by `save_fig_to_bytes`, so every builder gets it). On category axes (labels set with `set_xticks` / `set_yticks`) it measures the labels as drawn: x labels that fit stay as they are; else long names with spaces wrap onto up to three lines; else they turn **45 degrees diagonal** (the original one-line text, hung from the tick); else upright; last resort the type shrinks (never below 6 pt). Crowded y labels (many rows) shrink instead, because rotating cannot help a horizontal label. Number axes and labels a builder already rotated are untouched. Wrapping must go through `set_xticklabels` (the axis formatter), since matplotlib re-applies the formatter's text on every draw and text set on a label object is lost at save time.
+- **Horizontal bars (`barh`).** The request shape matches the vertical bar chart (`x_label` = the category column's title, `y_label` = the value column's), so the builder puts them on the opposite axes; the first data row is drawn at the top.
+
+Tests: `tests/unit/test_chart_fonts.py`, `tests/unit/test_barh_chart.py`, `tests/unit/test_tick_labels.py`, `tests/unit/test_palette_expansion.py`.
+
 ## Local development
 
 ```bash

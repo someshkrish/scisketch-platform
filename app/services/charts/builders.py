@@ -30,13 +30,19 @@ from app.services.charts.style import (
     apply_prism_style,
     current_render_dpi,
     darken_color,
+    format_value_label,
     resolve_palette,
     save_fig_to_bytes,
     try_float,
 )
-from app.services.fonts.fonts_setup import FONT_MAP
+from app.services.fonts.fonts_setup import resolve_font_family
 
 # ── Chart builders ─────────────────────────────────────────────────
+
+
+def _n_series(data) -> int:
+    """How many series a bar/line/scatter payload draws (a flat list is one series), i.e. how many colours it needs."""
+    return len(data) if data and isinstance(data[0], dict) and "points" in data[0] else 1
 
 
 def build_bar_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
@@ -60,7 +66,8 @@ def build_bar_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     is_series = data and isinstance(data[0], dict) and "points" in data[0]
 
     if is_series:
-        # Grouped bar chart
+        # Grouped bar chart: one distinct colour per series, however many there are
+        palette = resolve_palette(style, len(data))
         all_labels = list(dict.fromkeys(
             pt.get("label", "") for s in data for pt in s.get("points", [])
         ))
@@ -99,7 +106,11 @@ def build_bar_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
         # Flat single series
         labels = [str(item.get("label", "")) for item in data]
         values = [float(item.get("value") or 0) for item in data]
-        colors = [item.get("color") or palette[i % len(palette)] for i, item in enumerate(data)]
+        # One series: every bar is a row of the same measurement, so unless a multi-colour palette was chosen
+        # explicitly (style.colors with 2+ entries) they share one colour. An item's own "color" still wins.
+        single_colour = len(style.get("colors") or []) <= 1
+        palette = resolve_palette(style, len(data))      # one distinct colour per bar when bars are coloured individually
+        colors = [item.get("color") or (palette[0] if single_colour else palette[i % len(palette)]) for i, item in enumerate(data)]
 
         # Check if all labels can be converted to float to sort them numerically
         is_numeric = True
@@ -124,8 +135,8 @@ def build_bar_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
             max_val = max(values)
             for bar, value in zip(bars, values):
                 ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + max_val * 0.01,
-                        f"{value:,.1f}", ha="center", va="bottom", fontsize=9,
-                        color="#222222", fontweight="bold")
+                        format_value_label(value), ha="center", va="bottom", fontsize=max(int(style.get("tick_fontsize", 10)) - 1, 6),
+                        color="#222222", fontweight="bold", family=resolve_font_family(style.get("font_family")))
         ax.set_xticks(x_pos)
         ax.set_xticklabels(labels)
 
@@ -138,7 +149,7 @@ def build_line_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     x_label = req_data.get("x_label", "X Axis")
     y_label = req_data.get("y_label", "Y Axis")
     style = req_data.get("style") or {}
-    palette = resolve_palette(style)
+    palette = resolve_palette(style, _n_series(data))
     bg = style.get("bg_color", "transparent")
     graph_type = req_data.get("graphType")
 
@@ -300,8 +311,11 @@ def build_line_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
 def build_barh_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     data = req_data.get("data", [])
     title = req_data.get("title", "Horizontal Bar Chart")
-    x_label = req_data.get("x_label", "Value")
-    y_label = req_data.get("y_label", "Category")
+    # Same request shape as the vertical bar chart: x_label names the CATEGORY column and y_label the VALUE
+    # column (that is what the client and the MCP payload builder send). On a horizontal chart the category
+    # sits on the vertical axis, so the two titles go on the opposite axes from where a vertical chart puts them.
+    category_label = req_data.get("x_label", "Category")
+    value_label = req_data.get("y_label", "Value")
     style = req_data.get("style") or {}
     palette = resolve_palette(style)
     bg = style.get("bg_color", "transparent")
@@ -312,13 +326,14 @@ def build_barh_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
         fig.patch.set_facecolor("none")
     else:
         fig.patch.set_facecolor(bg)
-    apply_prism_style(ax, title, x_label, y_label, style)
+    apply_prism_style(ax, title, value_label, category_label, style)
     ax.xaxis.grid(True, linestyle="-", color=grid_color, linewidth=0.8)
     ax.yaxis.grid(False)
 
     is_series = data and isinstance(data[0], dict) and "points" in data[0]
 
     if is_series:
+        palette = resolve_palette(style, len(data))
         all_labels = list(dict.fromkeys(
             pt.get("label", "") for s in data for pt in s.get("points", [])
         ))
@@ -334,15 +349,21 @@ def build_barh_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
                     edgecolor="white", linewidth=0.8, label=series.get("name", f"S{i+1}"))
         ax.set_yticks(y_pos)
         ax.set_yticklabels(all_labels)
+        ax.invert_yaxis()   # first row at the top, so a ranked list reads top-down
         apply_legend(ax, style)
     else:
         labels = [str(item.get("label", "")) for item in data]
         values = [float(item.get("value") or 0) for item in data]
-        colors = [item.get("color") or palette[i % len(palette)] for i, item in enumerate(data)]
+        # One series: every bar is a row of the same measurement, so unless a multi-colour palette was chosen
+        # explicitly (style.colors with 2+ entries) they share one colour. An item's own "color" still wins.
+        single_colour = len(style.get("colors") or []) <= 1
+        palette = resolve_palette(style, len(data))
+        colors = [item.get("color") or (palette[0] if single_colour else palette[i % len(palette)]) for i, item in enumerate(data)]
         y = range(len(labels))
         ax.barh(y, values, color=colors, edgecolor="white", linewidth=1.2)
         ax.set_yticks(list(y))
         ax.set_yticklabels(labels)
+        ax.invert_yaxis()   # first row at the top, so a ranked list reads top-down
 
     return save_fig_to_bytes(fig, fmt, bg)
 
@@ -351,12 +372,11 @@ def build_pie_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     data = req_data.get("data", [])
     title = req_data.get("title", "Pie Chart")
     style = req_data.get("style") or {}
-    palette = resolve_palette(style)
+    palette = resolve_palette(style, len(data))
     bg = style.get("bg_color", "transparent")
     title_fontsize = style.get("title_fontsize", 14)
     title_fontweight = style.get("title_fontweight", "bold")
-    font_family = style.get("font_family", "sans-serif")
-    font_family = FONT_MAP.get(font_family.lower(), font_family)
+    font_family = resolve_font_family(style.get("font_family"))
     font_style = style.get("font_style", "normal")
     text_color = style.get("text_color", "#222222")
     graph_type = req_data.get("graphType")
@@ -406,7 +426,7 @@ def build_scatter_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     x_label = req_data.get("x_label", "X Axis")
     y_label = req_data.get("y_label", "Y Axis")
     style = req_data.get("style") or {}
-    palette = resolve_palette(style)
+    palette = resolve_palette(style, _n_series(data))
     bg = style.get("bg_color", "transparent")
     graph_type = req_data.get("graphType")
 
@@ -549,8 +569,7 @@ def build_heatmap_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     title_fontsize = style.get("title_fontsize", 14)
     title_fontweight = style.get("title_fontweight", "bold")
     tick_fontsize = style.get("tick_fontsize", 10)
-    font_family = style.get("font_family", "sans-serif")
-    font_family = FONT_MAP.get(font_family.lower(), font_family)
+    font_family = resolve_font_family(style.get("font_family"))
     font_style = style.get("font_style", "normal")
     text_color = style.get("text_color", "#222222")
 
@@ -612,8 +631,7 @@ def build_well_plate_heatmap_chart_bytes(req_data: dict, fmt: str = "png") -> by
     axis_fontsize = style.get("axis_fontsize", 12)
     axis_fontweight = style.get("axis_fontweight", "normal")
     tick_fontsize = style.get("tick_fontsize", 10)
-    font_family = style.get("font_family", "sans-serif")
-    font_family = FONT_MAP.get(font_family.lower(), font_family)
+    font_family = resolve_font_family(style.get("font_family"))
     font_style = style.get("font_style", "normal")
     text_color = style.get("text_color", "#222222")
 
@@ -1066,7 +1084,7 @@ def build_mixed_traces_bytes(req_data: dict, fmt: str = "png") -> bytes:
     traces = req_data.get("traces", [])
     layout = req_data.get("layout", {})
     style = req_data.get("style") or {}
-    palette = resolve_palette(style)
+    palette = resolve_palette(style, len(traces))
     bg = style.get("bg_color", "transparent")
 
     title = layout.get("title", "Plot")
