@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     # ── Service ──────────────────────────────────────────────────────────
     PORT: int = 8100
     FRONTEND_EXPORT_RENDERER_URL: str = "http://localhost:3000/export-renderer"
+    # The headless page that draws PDB structures with Mol* (MCP protein tools). Defaults to the export renderer's origin.
+    FRONTEND_PROTEIN_RENDERER_URL: str | None = None
     CORS_ORIGINS: str = "*"
     MAX_CONTENT_LENGTH_BYTES: int = 50 * 1024 * 1024
 
@@ -44,6 +46,12 @@ class Settings(BaseSettings):
     S3_REGION: str = "auto"
     S3_BUCKET: str = "protein-assets"
     S3_BUCKET_DOWNLOAD: str = "sketch-download"
+
+    @property
+    def protein_renderer_url(self) -> str:
+        if self.FRONTEND_PROTEIN_RENDERER_URL:
+            return self.FRONTEND_PROTEIN_RENDERER_URL
+        return self.FRONTEND_EXPORT_RENDERER_URL.replace("/export-renderer", "/protein-renderer")
 
     @property
     def cors_origins_list(self) -> list[str]:

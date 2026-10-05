@@ -6,7 +6,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.services.fonts.fonts_setup import setup_fonts
-from app.routers import chart_export_job, charts, exports, health, image_processing, renditions, thumbnails
+from app.routers import chart_export_job, charts, exports, health, image_processing, proteins, renditions, thumbnails
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("scisketch_platform")
@@ -43,3 +43,4 @@ app.include_router(chart_export_job.router)
 app.include_router(exports.router)
 app.include_router(thumbnails.router)
 app.include_router(renditions.router)
+app.include_router(proteins.router)
