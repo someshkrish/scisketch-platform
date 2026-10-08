@@ -90,6 +90,11 @@ class RendererPort(Protocol):
         """Drives window.scisketchExport.capturePptxSlide() per slide."""
         ...
 
+    async def measure_slide(self, *, scene_graph: dict[str, Any], slide_id: str) -> dict[str, Any]:
+        """Drives window.scisketchExport.measureSlide(): where every object really is on the rendered slide (bounds,
+        wrapped text, draw order, the colour behind each text). Used by Spring's slide lint."""
+        ...
+
     async def capture_thumbnail(
         self, *, scene_graph: dict[str, Any], slide_id: str, pixel_ratio: float = 0.25
     ) -> bytes:

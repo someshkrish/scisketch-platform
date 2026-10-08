@@ -51,6 +51,11 @@ async def render_slide_png(
     return exported.buffer
 
 
+async def measure_slide(*, renderer: RendererPort, scene_graph: dict[str, Any], slide_id: str) -> dict[str, Any]:
+    """Where every object really is on one slide (see window.scisketchExport.measureSlide). Raises ValueError if it can't be measured."""
+    return await renderer.measure_slide(scene_graph=scene_graph, slide_id=slide_id)
+
+
 def render_chart_png(*, chart_type: str, body: dict[str, Any], dpi: int) -> bytes:
     """One chart as a PNG re-drawn at `dpi`. Synchronous and CPU-bound: call from a threadpool."""
     builder = CHART_BUILDERS.get(chart_type)

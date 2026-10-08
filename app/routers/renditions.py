@@ -14,8 +14,8 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from app.dependencies.auth import require_caller
 from app.dependencies.renderer import get_renderer
 from app.interfaces.renderer_port import RendererPort
-from app.schemas.rendition import ChartRenderRequest, SlideRenderRequest
-from app.services.rendering.render_service import UnknownChartType, render_chart_png, render_slide_png
+from app.schemas.rendition import ChartRenderRequest, SlideMeasureRequest, SlideRenderRequest
+from app.services.rendering.render_service import UnknownChartType, measure_slide, render_chart_png, render_slide_png
 
 logger = logging.getLogger("scisketch_platform.rendering.renditions")
 
@@ -31,6 +31,15 @@ async def render_slide(body: SlideRenderRequest, renderer: RendererPort = Depend
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return Response(content=png, media_type="image/png")
+
+
+@router.post("/internal/slides/measure")
+async def measure_slide_route(body: SlideMeasureRequest, renderer: RendererPort = Depends(get_renderer)) -> dict:
+    """The drawn geometry of one slide as JSON (bounds, wrapped text, z-order, colour behind each text), for Spring's slide lint."""
+    try:
+        return await measure_slide(renderer=renderer, scene_graph=body.sceneGraph, slide_id=body.slideId)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 # A plain `def` (not async): matplotlib is CPU-bound and blocking, so FastAPI runs it in its

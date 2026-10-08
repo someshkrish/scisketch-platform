@@ -30,3 +30,11 @@ class ChartRenderRequest(BaseModel):
     # Exactly the body the /chart/{type}/base64 endpoint takes (see ChartRequestEnvelope).
     body: dict[str, Any]
     dpi: int = Field(default=150, ge=72, le=600)
+
+
+class SlideMeasureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Same inputs as a slide render, minus the resolution: measurements are in canvas px.
+    sceneGraph: dict[str, Any]
+    slideId: str = Field(min_length=1)

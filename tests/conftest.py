@@ -55,6 +55,8 @@ class FakeRenderer:
         self.render_slides_calls: list[dict] = []
         self.render_pptx_slides_calls: list[dict] = []
         self.capture_thumbnail_calls: list[dict] = []
+        self.measure_slide_calls: list[dict] = []
+        self.measure_result: dict = {"canvas": {"width": 960, "height": 672}, "nodes": []}
 
     async def render_slides(self, **kwargs) -> RenderResult:
         self.render_slides_calls.append(kwargs)
@@ -87,6 +89,10 @@ class FakeRenderer:
                 )
             ]
         )
+
+    async def measure_slide(self, **kwargs) -> dict:
+        self.measure_slide_calls.append(kwargs)
+        return self.measure_result
 
     async def capture_thumbnail(self, **kwargs) -> bytes:
         self.capture_thumbnail_calls.append(kwargs)

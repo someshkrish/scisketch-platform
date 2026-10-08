@@ -104,3 +104,33 @@ def test_slide_render_with_nothing_rendered_is_422(client, internal_auth_headers
     fake_renderer.render_slides = empty
     resp = client.post("/internal/slides/render", json=SLIDE, headers=internal_auth_headers)
     assert resp.status_code == 422
+
+
+# ---- measure ---------------------------------------------------------------------------
+
+MEASURE = {"sceneGraph": {"layers": [{"id": "slide-1"}]}, "slideId": "slide-1"}
+
+
+def test_slide_measure_requires_the_internal_token(client):
+    assert client.post("/internal/slides/measure", json=MEASURE).status_code == 401
+
+
+def test_slide_measure_returns_the_renderers_geometry(client, internal_auth_headers, fake_renderer):
+    fake_renderer.measure_result = {"canvas": {"width": 960, "height": 672}, "nodes": [{"id": "t1", "rect": {"x": 1, "y": 2, "width": 3, "height": 4}}]}
+    resp = client.post("/internal/slides/measure", json=MEASURE, headers=internal_auth_headers)
+    assert resp.status_code == 200
+    assert resp.json()["nodes"][0]["id"] == "t1"
+    assert fake_renderer.measure_slide_calls[-1]["slide_id"] == "slide-1"
+
+
+def test_slide_measure_rejects_bad_requests(client, internal_auth_headers):
+    assert client.post("/internal/slides/measure", json={"sceneGraph": {}}, headers=internal_auth_headers).status_code == 422
+    assert client.post("/internal/slides/measure", json={**MEASURE, "extra": 1}, headers=internal_auth_headers).status_code == 422
+
+
+def test_slide_measure_that_cannot_be_measured_is_422(client, internal_auth_headers, fake_renderer):
+    async def boom(**kwargs):
+        raise ValueError("The slide could not be measured")
+
+    fake_renderer.measure_slide = boom
+    assert client.post("/internal/slides/measure", json=MEASURE, headers=internal_auth_headers).status_code == 422

@@ -121,6 +121,47 @@ class PlaywrightRenderer:
         self._settings = settings
 
     # ------------------------------------------------------------------
+    # measure_slide
+    # ------------------------------------------------------------------
+    async def measure_slide(self, *, scene_graph: dict[str, Any], slide_id: str) -> dict[str, Any]:
+        settings = self._settings
+        renderer_url = settings.FRONTEND_EXPORT_RENDERER_URL
+        _origin, allowed_host, _port = assert_safe_renderer_url(renderer_url)
+
+        async with async_playwright() as pw:
+            browser = await pw.chromium.launch(headless=True, args=_CHROMIUM_ARGS)
+            try:
+                context = await browser.new_context(viewport={"width": 1920, "height": 1080})
+                await _apply_ssrf_guard(context, allowed_host)
+                page = await context.new_page()
+                page.on("console", _log_console_message)
+                page.on("pageerror", _log_page_error)
+                await page.goto(renderer_url, wait_until="domcontentloaded", timeout=30000)
+                try:
+                    await page.wait_for_function("() => !!window.scisketchExport", timeout=15000)
+                    await page.wait_for_function("() => !!window.scisketchExport.measureSlide", timeout=15000)
+                except Exception as exc:
+                    raise RuntimeError(f"window.scisketchExport.measureSlide missing at {renderer_url}") from exc
+                await page.evaluate("async (sg) => { await window.scisketchExport.loadSketch(sg); }", scene_graph)
+                result = await asyncio.wait_for(
+                    page.evaluate(
+                        "async (id) => { await window.scisketchExport.renderSlide(id); "
+                        "await window.scisketchExport.waitUntilReady(); "
+                        "return await window.scisketchExport.measureSlide(); }",
+                        slide_id,
+                    ),
+                    timeout=SLIDE_TIMEOUT_SECONDS,
+                )
+                if not isinstance(result, dict) or "nodes" not in result:
+                    raise ValueError("The slide could not be measured")
+                return result
+            finally:
+                try:
+                    await browser.close()
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Failed to close browser: %s", exc)
+
+    # ------------------------------------------------------------------
     # render_slides
     # ------------------------------------------------------------------
     async def render_slides(
