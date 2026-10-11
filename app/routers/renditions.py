@@ -47,7 +47,9 @@ async def measure_slide_route(body: SlideMeasureRequest, renderer: RendererPort 
 @router.post("/internal/charts/render", response_class=Response, responses={200: {"content": {"image/png": {}}}})
 def render_chart(body: ChartRenderRequest) -> Response:
     try:
-        png = render_chart_png(chart_type=body.chartType, body=body.body, dpi=body.dpi)
+        png = render_chart_png(
+            chart_type=body.chartType, body=body.body, dpi=body.dpi, fig_width_in=body.figWidthIn, fig_height_in=body.figHeightIn, show_title=body.showTitle
+        )
     except UnknownChartType as exc:
         raise HTTPException(status_code=404, detail="Not Found") from exc
     except Exception as exc:  # noqa: BLE001 - same shape as the base64 route: builder failure -> 422/500 detail

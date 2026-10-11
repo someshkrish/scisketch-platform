@@ -30,6 +30,11 @@ class ChartRenderRequest(BaseModel):
     # Exactly the body the /chart/{type}/base64 endpoint takes (see ChartRequestEnvelope).
     body: dict[str, Any]
     dpi: int = Field(default=150, ge=72, le=600)
+    # Draw on a figure this many inches wide / high instead of the builder's own size (a lone width keeps its proportions), so text keeps its real
+    # point size when the picture is placed at that size; and optionally leave the title out. Unset = exactly as before.
+    figWidthIn: float | None = Field(default=None, ge=2, le=20)
+    figHeightIn: float | None = Field(default=None, ge=2, le=20)
+    showTitle: bool = True
 
 
 class SlideMeasureRequest(BaseModel):

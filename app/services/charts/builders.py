@@ -30,9 +30,12 @@ from app.services.charts.style import (
     apply_prism_style,
     current_render_dpi,
     darken_color,
+    fig_size,
     format_value_label,
     resolve_palette,
     save_fig_to_bytes,
+    set_chart_title,
+    title_visible,
     try_float,
 )
 from app.services.fonts.fonts_setup import resolve_font_family
@@ -55,7 +58,7 @@ def build_bar_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     palette = resolve_palette(style)
     bg = style.get("bg_color", "transparent")
 
-    fig, ax = plt.subplots(figsize=(9, 5.5), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((9, 5.5)), dpi=150)
     if bg == "transparent":
         fig.patch.set_facecolor("none")
     else:
@@ -153,7 +156,7 @@ def build_line_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     bg = style.get("bg_color", "transparent")
     graph_type = req_data.get("graphType")
 
-    fig, ax = plt.subplots(figsize=(8.5, 5.25), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((8.5, 5.25)), dpi=150)
     if bg == "transparent":
         fig.patch.set_facecolor("none")
     else:
@@ -321,7 +324,7 @@ def build_barh_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     bg = style.get("bg_color", "transparent")
     grid_color = style.get("grid_color", "#dddddd")
 
-    fig, ax = plt.subplots(figsize=(9, 5.5), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((9, 5.5)), dpi=150)
     if bg == "transparent":
         fig.patch.set_facecolor("none")
     else:
@@ -385,7 +388,7 @@ def build_pie_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     values = [float(item.get("value") or 0) for item in data]
     colors = [item.get("color") or palette[i % len(palette)] for i, item in enumerate(data)]
 
-    fig, ax = plt.subplots(figsize=(7, 7), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((7, 7)), dpi=150)
     if bg == "transparent":
         fig.patch.set_facecolor("none")
         ax.set_facecolor("none")
@@ -405,16 +408,19 @@ def build_pie_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     )
 
     # Apply custom font styling to labels and percentages
+    pie_fontsize = style.get("tick_fontsize", 10)   # the slice labels and percentages are the pie's "ticks"
     for t in texts:
         t.set_family(font_family)
         t.set_style(font_style)
         t.set_color(text_color)
+        t.set_fontsize(pie_fontsize)
     for t in autotexts:
         t.set_family(font_family)
         t.set_style(font_style)
         t.set_color(text_color)
+        t.set_fontsize(pie_fontsize)
 
-    ax.set_title(title, fontsize=title_fontsize, fontweight=title_fontweight, color=text_color, family=font_family, style=font_style, pad=20)
+    set_chart_title(ax, title, fontsize=title_fontsize, fontweight=title_fontweight, color=text_color, family=font_family, style=font_style, pad=20)
 
     apply_legend(ax, style)
     return save_fig_to_bytes(fig, fmt, bg)
@@ -430,7 +436,7 @@ def build_scatter_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     bg = style.get("bg_color", "transparent")
     graph_type = req_data.get("graphType")
 
-    fig, ax = plt.subplots(figsize=(8.5, 5.25), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((8.5, 5.25)), dpi=150)
     if bg == "transparent":
         fig.patch.set_facecolor("none")
     else:
@@ -580,7 +586,7 @@ def build_heatmap_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     else:
         cmap = req_data.get("cmap", "viridis")
 
-    fig, ax = plt.subplots(figsize=(8.5, 6), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((8.5, 6)), dpi=150)
     if bg == "transparent":
         fig.patch.set_facecolor("none")
         ax.set_facecolor("none")
@@ -589,7 +595,7 @@ def build_heatmap_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
         ax.set_facecolor(bg)
     im = ax.imshow(matrix, cmap=cmap)
 
-    ax.set_title(title, fontsize=title_fontsize, fontweight=title_fontweight, color=text_color, family=font_family, style=font_style, pad=12)
+    set_chart_title(ax, title, fontsize=title_fontsize, fontweight=title_fontweight, color=text_color, family=font_family, style=font_style, pad=12)
 
     if x_labels:
         ax.set_xticks(np.arange(len(x_labels)))
@@ -635,7 +641,7 @@ def build_well_plate_heatmap_chart_bytes(req_data: dict, fmt: str = "png") -> by
     font_style = style.get("font_style", "normal")
     text_color = style.get("text_color", "#222222")
 
-    fig, ax = plt.subplots(figsize=(9, 5.5), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((9, 5.5)), dpi=150)
     if bg == "transparent":
         fig.patch.set_facecolor("none")
     else:
@@ -644,7 +650,7 @@ def build_well_plate_heatmap_chart_bytes(req_data: dict, fmt: str = "png") -> by
     ax.set_facecolor("#EAEAEA")
     ax.set_xlabel(x_label, fontsize=axis_fontsize, fontweight=axis_fontweight, color=text_color, family=font_family, style=font_style, labelpad=8)
     ax.set_ylabel(y_label, fontsize=axis_fontsize, fontweight=axis_fontweight, color=text_color, family=font_family, style=font_style, labelpad=8)
-    ax.set_title(title, fontsize=title_fontsize, fontweight=title_fontweight, color=text_color, family=font_family, style=font_style, pad=12)
+    set_chart_title(ax, title, fontsize=title_fontsize, fontweight=title_fontweight, color=text_color, family=font_family, style=font_style, pad=12)
 
     for spine in ax.spines.values():
         spine.set_visible(False)
@@ -745,7 +751,7 @@ def build_box_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     palette = resolve_palette(style)
     bg = style.get("bg_color", "transparent")
 
-    fig, ax = plt.subplots(figsize=(8.5, 5.25), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((8.5, 5.25)), dpi=150)
     if bg == "transparent":
         fig.patch.set_facecolor("none")
     else:
@@ -1013,7 +1019,7 @@ def build_violin_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     palette = resolve_palette(style)
     bg = style.get("bg_color", "transparent")
 
-    fig, ax = plt.subplots(figsize=(8.5, 5.25), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((8.5, 5.25)), dpi=150)
     if bg == "transparent":
         fig.patch.set_facecolor("none")
     else:
@@ -1101,7 +1107,7 @@ def build_mixed_traces_bytes(req_data: dict, fmt: str = "png") -> bytes:
     if isinstance(y_label, dict):
         y_label = y_label.get("text", "Y Axis")
 
-    fig, ax = plt.subplots(figsize=(8.5, 5.25), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((8.5, 5.25)), dpi=150)
     if bg == "transparent":
         fig.patch.set_facecolor("none")
     else:
@@ -1149,7 +1155,7 @@ def build_histogram_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
 
     bins = req_data.get("bins", 20)
 
-    fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
     apply_prism_style(ax, title, x_label, y_label, style)
 
     ax.hist(vals, bins=bins, color=palette[0], edgecolor='white', alpha=0.8)
@@ -1166,7 +1172,7 @@ def build_bubble_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     x_label = req_data.get("x_label", "X")
     y_label = req_data.get("y_label", "Y")
 
-    fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
     apply_prism_style(ax, title, x_label, y_label, style)
 
     x = [float(p.get("x", 0)) for p in data if p is not None]
@@ -1190,7 +1196,7 @@ def build_radar_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     # Ensure labels and values match
     labels = req_data.get("labels", [k for k in data[0].keys() if k != 'name'] if data else [])
 
-    fig = plt.figure(figsize=(6, 6), dpi=150)
+    fig = plt.figure(figsize=fig_size((6, 6)), dpi=150)
     if bg == "transparent": fig.patch.set_facecolor("none")
     else: fig.patch.set_facecolor(bg)
 
@@ -1203,7 +1209,7 @@ def build_radar_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     ax.set_theta_offset(np.pi / 2)
     ax.set_theta_direction(-1)
     ax.set_thetagrids(np.degrees(angles[:-1]), labels, fontsize=style.get("axis_fontsize", 10))
-    ax.set_title(title, weight="bold", size=style.get("title_fontsize", 14), pad=20)
+    set_chart_title(ax, title, weight="bold", size=style.get("title_fontsize", 14), pad=20)
 
     for i, item in enumerate(data):
         name = item.get("name", f"Group {i+1}")
@@ -1260,7 +1266,7 @@ def build_volcano_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
         else:
             colors.append("#dddddd")  # Not sig
 
-    fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
     apply_prism_style(ax, title, x_label, y_label, style)
 
     ax.scatter(x, y, c=colors, alpha=0.7, edgecolors="none", s=15)
@@ -1288,7 +1294,7 @@ def build_swarm_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
 
     df = pd.DataFrame(data)
 
-    fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
     apply_prism_style(ax, title, x_label, y_label, style)
 
     sns.swarmplot(data=df, x=x_col, y=y_col, palette=palette, ax=ax, size=4)
@@ -1311,7 +1317,7 @@ def build_survival_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
 
     df = pd.DataFrame(data)
 
-    fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
     apply_prism_style(ax, title, x_label, y_label, style)
 
     kmf = KaplanMeierFitter()
@@ -1346,7 +1352,7 @@ def build_ternary_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     l = [float(item.get(l_col, 0)) for item in data]
     r = [float(item.get(r_col, 0)) for item in data]
 
-    fig = plt.figure(figsize=(6, 6), dpi=150)
+    fig = plt.figure(figsize=fig_size((6, 6)), dpi=150)
     if bg == "transparent": fig.patch.set_facecolor("none")
     else: fig.patch.set_facecolor(bg)
 
@@ -1359,7 +1365,7 @@ def build_ternary_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     ax.set_llabel(l_col)
     ax.set_rlabel(r_col)
 
-    ax.set_title(title, pad=20, weight="bold", size=style.get("title_fontsize", 14))
+    set_chart_title(ax, title, pad=20, weight="bold", size=style.get("title_fontsize", 14))
 
     return save_fig_to_bytes(fig, fmt, bg)
 
@@ -1378,7 +1384,7 @@ def build_doseresponse_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     y_col = req_data.get("y_col") or "response"
     group_col = req_data.get("group_col")
 
-    fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
     if bg == "transparent": fig.patch.set_facecolor("none")
     else: fig.patch.set_facecolor(bg)
     apply_prism_style(ax, title, x_col, y_col, style)
@@ -1541,7 +1547,7 @@ def build_enzymekinetics_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
             continue
 
     if not x_vals or not y_vals:
-        fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
         return save_fig_to_bytes(fig, fmt, bg)
 
     x_vals = np.array(x_vals)
@@ -1561,7 +1567,7 @@ def build_enzymekinetics_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
         popt = None
 
     if show_lb:
-        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5), dpi=150)
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=fig_size((12, 5)), dpi=150)
         if bg == "transparent": fig.patch.set_facecolor("none")
         else: fig.patch.set_facecolor(bg)
         apply_prism_style(ax1, title, x_col, y_col, style)
@@ -1587,7 +1593,7 @@ def build_enzymekinetics_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
             ax2.plot(inv_x_smooth, inv_y_smooth, color=palette[3], label="Linear Reciprocal Fit", linewidth=2, zorder=3)
         ax2.legend(loc="best")
     else:
-        fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
         if bg == "transparent": fig.patch.set_facecolor("none")
         else: fig.patch.set_facecolor(bg)
         apply_prism_style(ax, title, x_col, y_col, style)
@@ -1614,18 +1620,19 @@ def build_clusteredheatmap_chart_bytes(req_data: dict, fmt: str = "png") -> byte
     metric = req_data.get("metric", "euclidean")
 
     if not data or not columns:
-        fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
         return save_fig_to_bytes(fig, fmt, bg)
 
     df = pd.DataFrame(data)[columns].apply(pd.to_numeric, errors='coerce').dropna()
     if df.empty:
-        fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
         return save_fig_to_bytes(fig, fmt, bg)
 
     cmap = sns.diverging_palette(220, 20, as_cmap=True) if style.get("diverging", True) else sns.cubehelix_palette(as_cmap=True)
 
-    g = sns.clustermap(df, cmap=cmap, metric=metric, figsize=(7, 7))
-    g.fig.suptitle(title, y=1.02, weight="bold", size=style.get("title_fontsize", 14))
+    g = sns.clustermap(df, cmap=cmap, metric=metric, figsize=fig_size((7, 7)))
+    if title_visible():
+        g.fig.suptitle(title, y=1.02, weight="bold", size=style.get("title_fontsize", 14))
 
     if bg == "transparent":
         g.fig.patch.set_facecolor("none")
@@ -1651,13 +1658,13 @@ def build_pcabiplot_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     group_col = req_data.get("group_col")
 
     if not data or len(columns) < 2:
-        fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
         return save_fig_to_bytes(fig, fmt, bg)
 
     df_full = pd.DataFrame(data)
     df_features = df_full[columns].apply(pd.to_numeric, errors='coerce').dropna()
     if df_features.empty:
-        fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
         return save_fig_to_bytes(fig, fmt, bg)
 
     from sklearn.decomposition import PCA
@@ -1669,7 +1676,7 @@ def build_pcabiplot_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     pca = PCA(n_components=2)
     pca_features = pca.fit_transform(scaled_data)
 
-    fig, ax = plt.subplots(figsize=(7.5, 5.5), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((7.5, 5.5)), dpi=150)
     if bg == "transparent": fig.patch.set_facecolor("none")
     else: fig.patch.set_facecolor(bg)
 
@@ -1728,14 +1735,14 @@ def build_circos_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     weight_col = req_data.get("weight_col")
 
     if not data:
-        fig, ax = plt.subplots(figsize=(6, 6), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((6, 6)), dpi=150)
         return save_fig_to_bytes(fig, fmt, bg)
 
     df = pd.DataFrame(data)
     all_nodes = list(pd.concat([df[source_col], df[target_col]]).dropna().unique())
     num_nodes = len(all_nodes)
 
-    fig = plt.figure(figsize=(6, 6), dpi=150)
+    fig = plt.figure(figsize=fig_size((6, 6)), dpi=150)
     if bg == "transparent": fig.patch.set_facecolor("none")
     else: fig.patch.set_facecolor(bg)
 
@@ -1791,7 +1798,7 @@ def build_circos_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
         color = palette[all_nodes.index(s) % len(palette)]
         ax.plot(theta_bezier, r_bezier, color=color, alpha=0.35, linewidth=w * 1.5)
 
-    ax.set_title(title, pad=30, weight="bold", size=style.get("title_fontsize", 14))
+    set_chart_title(ax, title, pad=30, weight="bold", size=style.get("title_fontsize", 14))
     return save_fig_to_bytes(fig, fmt, bg)
 
 
@@ -1805,12 +1812,12 @@ def build_sequencelogo_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     sequences = [str(item.get(seq_col)).upper() for item in data if item.get(seq_col)]
 
     if not sequences:
-        fig, ax = plt.subplots(figsize=(7, 3.5), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((7, 3.5)), dpi=150)
         return save_fig_to_bytes(fig, fmt, bg)
 
     seq_len = min(len(s) for s in sequences)
     if seq_len == 0:
-        fig, ax = plt.subplots(figsize=(7, 3.5), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((7, 3.5)), dpi=150)
         return save_fig_to_bytes(fig, fmt, bg)
 
     from collections import Counter
@@ -1826,7 +1833,7 @@ def build_sequencelogo_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
         "D": "#1F78B4", "E": "#1F78B4", "H": "#1F78B4"
     }
 
-    fig, ax = plt.subplots(figsize=(8, 4), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((8, 4)), dpi=150)
     if bg == "transparent": fig.patch.set_facecolor("none")
     else: fig.patch.set_facecolor(bg)
     ax.set_facecolor("none")
@@ -1879,14 +1886,14 @@ def build_violinjitter_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     show_jitter = req_data.get("show_jitter", True)
 
     if not data:
-        fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
         return save_fig_to_bytes(fig, fmt, bg)
 
     df = pd.DataFrame(data)
     df[y_col] = pd.to_numeric(df[y_col], errors='coerce')
     df = df.dropna(subset=[y_col])
 
-    fig, ax = plt.subplots(figsize=(7.5, 5.25), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((7.5, 5.25)), dpi=150)
     if bg == "transparent": fig.patch.set_facecolor("none")
     else: fig.patch.set_facecolor(bg)
     apply_prism_style(ax, title, x_col, y_col, style)
@@ -1917,20 +1924,20 @@ def build_dendrogram_chart_bytes(req_data: dict, fmt: str = "png") -> bytes:
     label_col = req_data.get("label_col")
 
     if not data or not columns:
-        fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
         return save_fig_to_bytes(fig, fmt, bg)
 
     df_full = pd.DataFrame(data)
     df_features = df_full[columns].apply(pd.to_numeric, errors='coerce').dropna()
     if df_features.empty:
-        fig, ax = plt.subplots(figsize=(7, 5), dpi=150)
+        fig, ax = plt.subplots(figsize=fig_size((7, 5)), dpi=150)
         return save_fig_to_bytes(fig, fmt, bg)
 
     from scipy.cluster.hierarchy import linkage, dendrogram
 
     Z = linkage(df_features, method=style.get("linkage_method", "ward"), metric=style.get("linkage_metric", "euclidean"))
 
-    fig, ax = plt.subplots(figsize=(8.5, 4.5), dpi=150)
+    fig, ax = plt.subplots(figsize=fig_size((8.5, 4.5)), dpi=150)
     if bg == "transparent": fig.patch.set_facecolor("none")
     else: fig.patch.set_facecolor(bg)
     ax.set_facecolor("none")

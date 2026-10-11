@@ -19,7 +19,7 @@ from typing import Any
 from app.interfaces.exporter_port import ExportContext
 from app.interfaces.renderer_port import RendererPort
 from app.services.charts.registry import CHART_BUILDERS
-from app.services.charts.style import render_dpi_override
+from app.services.charts.style import figure_override, render_dpi_override
 from app.services.export.image_exporter import ImageExporter
 
 logger = logging.getLogger("scisketch_platform.rendering.render_service")
@@ -56,10 +56,13 @@ async def measure_slide(*, renderer: RendererPort, scene_graph: dict[str, Any], 
     return await renderer.measure_slide(scene_graph=scene_graph, slide_id=slide_id)
 
 
-def render_chart_png(*, chart_type: str, body: dict[str, Any], dpi: int) -> bytes:
-    """One chart as a PNG re-drawn at `dpi`. Synchronous and CPU-bound: call from a threadpool."""
+def render_chart_png(
+    *, chart_type: str, body: dict[str, Any], dpi: int, fig_width_in: float | None = None, fig_height_in: float | None = None, show_title: bool = True
+) -> bytes:
+    """One chart as a PNG re-drawn at `dpi`, optionally on a figure of the given size in inches (so text keeps its point size where the picture is
+    placed: see `figure_override`) and optionally without a title. Synchronous and CPU-bound: call from a threadpool."""
     builder = CHART_BUILDERS.get(chart_type)
     if builder is None:
         raise UnknownChartType(chart_type)
-    with render_dpi_override(dpi):
+    with render_dpi_override(dpi), figure_override(fig_width_in, fig_height_in, show_title):
         return builder(body, "png")

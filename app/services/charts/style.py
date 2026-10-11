@@ -169,7 +169,7 @@ def apply_prism_style(ax, title, x_label, y_label, style: dict = None):
         ax.set_facecolor(bg_color)
     ax.set_xlabel(x_label, fontsize=axis_fontsize, fontweight=axis_fontweight, color=text_color, family=font_family, style=font_style, labelpad=8)
     ax.set_ylabel(y_label, fontsize=axis_fontsize, fontweight=axis_fontweight, color=text_color, family=font_family, style=font_style, labelpad=8)
-    ax.set_title(title, fontsize=title_fontsize, fontweight=title_fontweight, color=text_color, family=font_family, style=font_style, pad=12)
+    set_chart_title(ax, title, fontsize=title_fontsize, fontweight=title_fontweight, color=text_color, family=font_family, style=font_style, pad=12)
 
     if show_grid:
         ax.yaxis.grid(True, linestyle="-", color=grid_color, linewidth=0.8)
@@ -337,6 +337,55 @@ def render_dpi_override(dpi: int):
 def current_render_dpi() -> int:
     """The dpi charts built in this context are saved at (150 unless inside `render_dpi_override`)."""
     return _render_dpi.get()
+
+
+# ---- drawn for a placement ---------------------------------------------------------------------------------------------
+# A chart is drawn on a figure of a fixed size in inches (about 9 x 5.5) with text in points, then the picture is scaled to wherever it is placed. On a
+# slide that scales the text down with it (10 pt ticks on a 540 px wide placement come out ~6 px). Drawing the figure AT the placed size instead
+# (inches = placed px / 96) keeps text at its real point size: 1 pt = 1.33 px on a 96 dpi slide. Set only through `figure_override`; every builder
+# reads its figure size through `fig_size`, so no builder needs to know. Unset = the builders' own sizes, so existing callers are unaffected.
+_MIN_FIG_IN = 2.0
+_MAX_FIG_IN = 20.0
+_fig_override: contextvars.ContextVar[tuple[float | None, float | None]] = contextvars.ContextVar("fig_override", default=(None, None))
+_show_title: contextvars.ContextVar[bool] = contextvars.ContextVar("show_title", default=True)
+
+
+@contextlib.contextmanager
+def figure_override(width_in: float | None = None, height_in: float | None = None, show_title: bool = True):
+    """Draws every chart built inside the block on a `width_in` x `height_in` inch figure (either may be None: a lone width keeps the builder's own
+    proportions), without a title if `show_title` is False. Scoped to the current context, like `render_dpi_override`."""
+    t1 = _fig_override.set((width_in, height_in))
+    t2 = _show_title.set(bool(show_title))
+    try:
+        yield
+    finally:
+        _show_title.reset(t2)
+        _fig_override.reset(t1)
+
+
+def fig_size(default: tuple[float, float]) -> tuple[float, float]:
+    """The figure size a builder should use: its own `default` (inches) unless inside `figure_override`."""
+    w, h = _fig_override.get()
+    dw, dh = default
+    if w is None and h is None:
+        return default
+    if w is None:
+        w = dw * h / dh
+    if h is None:
+        h = dh * w / dw
+    clamp = lambda v: max(_MIN_FIG_IN, min(_MAX_FIG_IN, float(v)))  # noqa: E731
+    return (clamp(w), clamp(h))
+
+
+def title_visible() -> bool:
+    """False while a chart is being drawn without a title (inside `figure_override(show_title=False)`)."""
+    return _show_title.get()
+
+
+def set_chart_title(ax, title, **kwargs):
+    """`ax.set_title`, unless the chart is being drawn without a title (inside `figure_override(show_title=False)`)."""
+    if _show_title.get():
+        ax.set_title(title, **kwargs)
 
 
 # ---- crowded tick labels ---------------------------------------------------------------------------------------------
