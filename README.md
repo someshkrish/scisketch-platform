@@ -36,6 +36,7 @@ Added for `scisketch-server`'s image import (`docs/graph-image-wiring/IMPLEMENTA
 
 | Endpoint | Body | Notes |
 |---|---|---|
+| `POST /internal/pdf/text` | the raw PDF as the request body (`Content-Type: application/pdf`, at most 30 MB) | Plain text for Spring's notes feature (`app/services/documents/pdf_text.py`, pypdf; nothing is executed or fetched). Returns `{pages, text, truncated, title}`; text is capped at 200,000 characters and 300 pages (`truncated` says more existed). 413 too large, 422 not a PDF / damaged / password-protected. A PDF with no text (a scan) returns an empty `text`. |
 | `POST /internal/slides/render` | `{sceneGraph, slideId, dpi}` (`0 < dpi <= 600`, default 96 = the slide's native pixel size, fractional values allowed) | Same pipeline as "Export PNG": `RendererPort.render_slides` then `ImageExporter` (tiles very large canvases and stitches them), so the output equals exporting that slide at that dpi. 422 when nothing rendered. |
 | `POST /internal/charts/render` | `{chartType, body, dpi}` (`72 <= dpi <= 600`, default 150) | `body` is exactly what `/chart/{type}/base64` takes. The chart is **re-drawn from the data** at that dpi (not resized): `app/services/charts/style.py` reads the dpi from the `render_dpi` ContextVar in `save_fig_to_bytes` (every builder ends there; the seaborn clustermap saves through its own `savefig` and reads the same value), so no builder changed. Default 150 keeps every existing caller identical. 404 unknown chart type, 422 builder failure. |
 
