@@ -72,6 +72,28 @@ How a chart looks when the request names no style (`style` in the `/chart/{type}
 
 Tests: `tests/unit/test_chart_fonts.py`, `tests/unit/test_barh_chart.py`, `tests/unit/test_tick_labels.py`, `tests/unit/test_palette_expansion.py`.
 
+## Deploying a slice (for example export-only on Zoho Catalyst AppSail)
+
+The same image can run as the whole platform or as a slice of it. `ENABLED_ROUTERS` is `all` by default, or a comma-separated list of
+`exports`, `thumbnails`, `renditions`, `proteins`, `documents`, `charts`, `chart_export_job`, `image_processing` (`/health` is always on; an unknown name
+stops startup with the list of valid ones). Routers that are not enabled are never imported, so an `exports`-only host does not load
+matplotlib, SciPy or pandas (import time about 0.5 s instead of 3 s), and their routes answer 404.
+
+Export-only host (slide / poster to PNG, PDF, PPTX), settings that matter:
+
+| Variable | Value | Why |
+| :--- | :--- | :--- |
+| `ENABLED_ROUTERS` | `exports` | only `POST /internal/exports` |
+| `BROWSER_PRELOAD` | `false` | AppSail kills an instance that is not listening within 10 s; Chromium then starts on the first export |
+| `MAX_CONCURRENT_BROWSER_TASKS` | `1` | one 2 GB instance renders one export at a time |
+| `PORT` | the port configured on the host | the image listens on `$PORT` (default 8100) |
+| `SPRING_SERVICE_SECRET`, `PLATFORM_SERVICE_SECRET`, `SPRING_APPLICATION_URL`, `S3_*`, `EXPORT_OUTPUT_MODE=s3`, `FRONTEND_EXPORT_RENDERER_URL` | same as the full platform | the signed hop to and from `scisketch-server`, R2, and the editor's export page |
+
+On the Spring side the exports call uses `export.microservice.url` (`EXPORT_MICROSERVICE_URL`) while synchronous renders, measures, protein renders,
+PDF text and thumbnails use `platform.url` (`PLATFORM_URL`), which falls back to `export.microservice.url` when unset. Point
+`EXPORT_MICROSERVICE_URL` at the export host and `PLATFORM_URL` at the full platform. Graph and dataset exports (`/chart/export-job`) keep using
+`SCISKETCH_UTILS_URL`.
+
 ## Local development
 
 ```bash

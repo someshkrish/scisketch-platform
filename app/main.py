@@ -6,18 +6,24 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.services.fonts.fonts_setup import setup_fonts
 from app.services.rendering.browser_pool import get_browser_pool
-from app.routers import chart_export_job, charts, documents, exports, health, image_processing, proteins, renditions, thumbnails
+from app.routers import CHART_ROUTERS, load_router_module, parse_enabled_routers
+from app.routers import health
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("scisketch_platform")
 
 settings = get_settings()
 
-# Register the bundled chart fonts (Arimo, Roboto, Source Code Pro) and make Arial-compatible Arimo the default for every chart.
-# Without this the font names the editor offers are not known to matplotlib and every chart falls back to DejaVu Sans.
-setup_fonts()
+enabled_routers = parse_enabled_routers(settings.ENABLED_ROUTERS)
+
+if CHART_ROUTERS.intersection(enabled_routers):
+    # Register the bundled chart fonts (Arimo, Roboto, Source Code Pro) and make Arial-compatible Arimo the default for every chart.
+    # Without this the font names the editor offers are not known to matplotlib and every chart falls back to DejaVu Sans.
+    # Skipped on a host that serves no chart code, so it never imports matplotlib.
+    from app.services.fonts.fonts_setup import setup_fonts
+
+    setup_fonts()
 
 @contextlib.asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -54,11 +60,6 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 app.include_router(health.router)
-app.include_router(image_processing.router)
-app.include_router(charts.router)
-app.include_router(chart_export_job.router)
-app.include_router(exports.router)
-app.include_router(thumbnails.router)
-app.include_router(renditions.router)
-app.include_router(proteins.router)
-app.include_router(documents.router)
+for _name in enabled_routers:
+    app.include_router(load_router_module(_name).router)
+logger.info("Serving routers: health, %s", ", ".join(enabled_routers) or "(none)")

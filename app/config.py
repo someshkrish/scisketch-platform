@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     FRONTEND_EXPORT_RENDERER_URL: str = "http://localhost:3000/export-renderer"
     # The headless page that draws PDB structures with Mol* (MCP protein tools). Defaults to the export renderer's origin.
     FRONTEND_PROTEIN_RENDERER_URL: str | None = None
+    # Routers this deployment serves: "all", or a comma-separated subset of app.routers.OPTIONAL_ROUTERS (e.g. "exports" for an
+    # export-only host). /health is always on. Unknown names stop the app at startup.
+    ENABLED_ROUTERS: str = "all"
     CORS_ORIGINS: str = "*"
     MAX_CONTENT_LENGTH_BYTES: int = 50 * 1024 * 1024
 
