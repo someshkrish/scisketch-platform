@@ -38,6 +38,8 @@ CHROMIUM_ARGS = ["--disable-dev-shm-usage", "--js-flags=--expose-gc"]
 _MB = 1024 * 1024
 # How often a waiting task re-checks memory (it also wakes the moment another task finishes).
 _POLL_SECONDS = 0.5
+# A memory-triggered restart needs at least this many tasks since the last launch (see BrowserPool._maybe_recycle).
+_MIN_TASKS_BEFORE_MEMORY_RECYCLE = 10
 
 
 class RendererBusy(Exception):
@@ -249,7 +251,11 @@ class BrowserPool:
         if self._active != 0 or self._browser is None:
             return
         fraction = self._gauge.used_fraction()
-        if self._tasks_since_launch < self._recycle_after_tasks and not (fraction is not None and fraction > self._recycle_above_fraction):
+        too_many_tasks = self._tasks_since_launch >= self._recycle_after_tasks
+        # Memory alone only counts after a few tasks: on a small host the baseline (app + idle browser) can already sit above the
+        # threshold, and restarting after every single task would just pay the 5-10 s launch each time for nothing.
+        too_much_memory = fraction is not None and fraction > self._recycle_above_fraction and self._tasks_since_launch >= _MIN_TASKS_BEFORE_MEMORY_RECYCLE
+        if not (too_many_tasks or too_much_memory):
             return
         async with self._launch_lock:
             if self._active != 0:  # a task arrived while we waited for the lock

@@ -196,12 +196,22 @@ def test_idle_browser_is_restarted_after_enough_tasks():
     asyncio.run(main())
 
 
-def test_idle_browser_is_restarted_when_memory_use_is_too_high():
+def test_idle_browser_is_restarted_when_memory_use_stays_too_high_after_several_tasks():
     async def main():
         pool, launched = make_pool(gauge=FakeGauge(fraction=0.95), recycle_above_fraction=0.8)
-        await hold(pool, 0)
-        await hold(pool, 0)
-        assert len(launched) == 2
+        for _ in range(12):
+            await hold(pool, 0)
+        assert len(launched) == 2 and launched[0].closed
+
+    asyncio.run(main())
+
+
+def test_high_baseline_memory_does_not_restart_the_browser_after_every_task():
+    async def main():
+        pool, launched = make_pool(gauge=FakeGauge(fraction=0.95), recycle_above_fraction=0.8)
+        for _ in range(5):
+            await hold(pool, 0)
+        assert len(launched) == 1
 
     asyncio.run(main())
 
