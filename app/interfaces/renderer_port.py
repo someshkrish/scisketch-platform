@@ -49,8 +49,6 @@ class RenderedSlide(BaseModel):
     physical_width: int | None = None
     physical_height: int | None = None
     tiles: list[RenderedTile] = []
-    # True when the slide's background is a solid, opaque colour: its stitched picture needs no alpha channel (a quarter less memory).
-    opaque: bool = False
     # Only populated by render_pptx_slides(): the slide's real page size in EMU, so the deck's page
     # matches the coordinates the frontend generated (falls back to the fixed 1920x1080 page).
     pptx_emu_w: int | None = None

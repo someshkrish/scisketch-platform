@@ -37,16 +37,6 @@ class Settings(BaseSettings):
     BROWSER_RECYCLE_AFTER_TASKS: int = 200
     BROWSER_RECYCLE_ABOVE_FRACTION: float = 0.8
 
-    # ── Export size limits (small hosts: see LEAN_EXPORT_PLAN.md) ────────
-    # Largest picture a render may produce, in megapixels (width x height x pixel ratio squared). 21 MP is 300 dpi for a 1920x1080 slide
-    # (and 600 dpi for a 960x540 one); it was measured to fit a 512 MB host, where 28 MP (350 dpi) runs out of memory. Raise it on a bigger
-    # host. Over the limit the request is refused, saying which dpi would fit.
-    MAX_EXPORT_MEGAPIXELS: float = 21.0
-    # A render is drawn in tiles of at most this many physical pixels, so the browser never holds the whole picture.
-    EXPORT_TILE_PIXELS: int = 4_000_000
-    # The browser frees canvases lazily, so a very long export reloads the page every this many tiles to flush it.
-    EXPORT_RELOAD_EVERY_TILES: int = 50
-
     # ── Internal auth secrets (one per service identity — never alias) ─────
     # Spring signs every outbound call to this service with this secret (x-internal-service-token
     # on /internal/exports, /internal/thumbnails, /process, /chart/*, /chart/export-job); this

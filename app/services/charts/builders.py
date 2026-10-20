@@ -38,12 +38,7 @@ from app.services.charts.style import (
     title_visible,
     try_float,
 )
-from app.services.fonts.fonts_setup import resolve_font_family, setup_fonts
-
-# Register the bundled chart fonts (Arimo, Roboto, Source Code Pro) and make Arial-compatible Arimo the default for every chart. Without this the
-# font names the editor offers are not known to matplotlib and every chart falls back to DejaVu Sans. Done when this module first loads (on the
-# first chart request), not at service startup, so slide/export rendering does not carry matplotlib in memory.
-setup_fonts()
+from app.services.fonts.fonts_setup import resolve_font_family
 
 # ── Chart builders ─────────────────────────────────────────────────
 

@@ -60,12 +60,11 @@ def is_private_host(hostname: str) -> bool:
     return host == "localhost"
 
 
-def is_blocked_request_url(request_url: str, allowed_host: str | None, allowed_file_prefix: str | None = None) -> bool:
+def is_blocked_request_url(request_url: str, allowed_host: str | None) -> bool:
     """Decides whether an outgoing browser request should be aborted.
 
     `allowed_host` is the renderer hostname that is always permitted (it is legitimately
-    internal in Docker). `allowed_file_prefix` is a file:// directory prefix the lean renderer page may
-    load its own files from; every other file:// URL stays blocked.
+    internal in Docker).
     """
     parsed = urlparse(request_url)
     if not parsed.scheme:
@@ -74,11 +73,8 @@ def is_blocked_request_url(request_url: str, allowed_host: str | None, allowed_f
     if parsed.scheme in ("data", "blob", "about"):
         return False  # in-page resources that never hit the network
 
-    if parsed.scheme == "file":
-        return not (allowed_file_prefix and request_url.startswith(allowed_file_prefix))
-
     if parsed.scheme not in ALLOWED_SCHEMES:
-        return True  # blocks chrome://, ftp://, etc.
+        return True  # blocks file://, chrome://, ftp://, etc.
 
     host = (parsed.hostname or "").lower()
     if allowed_host and host == allowed_host.lower():

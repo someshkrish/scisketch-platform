@@ -1,9 +1,9 @@
 """Strategy + Registry: maps a chart-type URL slug to its builder function.
 
 Adding a new chart type later means adding one entry here, not touching the router. The
-mapping is by function NAME (resolved via getattr on first use, not by direct reference) so
+mapping is by function NAME (resolved via getattr at import time, not by direct reference) so
 this file's shape doesn't depend on exactly how builders.py orders its definitions — it fails
-loudly (AttributeError) on first use if a mapped function is ever missing/renamed, which is
+loudly (ImportError) at startup if a mapped function is ever missing/renamed, which is
 preferable to a silent 404 at request time.
 
 Every chart type is exposed only via `/chart/{type}/base64` (see app/routers/charts.py) —
@@ -12,9 +12,9 @@ not Spring's ChartController).
 """
 from __future__ import annotations
 
-import importlib
-from collections.abc import Iterator, Mapping
 from typing import Callable
+
+from app.services.charts import builders
 
 _SLUG_TO_FUNCTION_NAME: dict[str, str] = {
     "bar": "build_bar_chart_bytes",
@@ -44,30 +44,6 @@ _SLUG_TO_FUNCTION_NAME: dict[str, str] = {
     "dendrogram": "build_dendrogram_chart_bytes",
 }
 
-class _LazyBuilders(Mapping):
-    """slug -> builder, where the chart stack (pandas, matplotlib, scipy, sklearn, seaborn, lifelines: ~165 MB) is only imported
-    when a builder is first looked up. Listing the slugs or testing `slug in CHART_BUILDERS` stays free, so a service that is
-    mostly rendering slides in a browser does not carry the chart libraries in memory until the first chart request.
-    A missing/renamed function still fails loudly, on that first lookup instead of at startup (the registry test covers every slug)."""
-
-    def __init__(self, names: dict[str, str]) -> None:
-        self._names = names
-        self._module = None
-
-    def _builders(self):
-        if self._module is None:
-            self._module = importlib.import_module("app.services.charts.builders")
-        return self._module
-
-    def __getitem__(self, slug: str) -> Callable[[dict, str], bytes]:
-        fn_name = self._names[slug]  # KeyError for an unknown slug, without importing anything
-        return getattr(self._builders(), fn_name)
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._names)
-
-    def __len__(self) -> int:
-        return len(self._names)
-
-
-CHART_BUILDERS: Mapping[str, Callable[[dict, str], bytes]] = _LazyBuilders(_SLUG_TO_FUNCTION_NAME)
+CHART_BUILDERS: dict[str, Callable[[dict, str], bytes]] = {
+    slug: getattr(builders, fn_name) for slug, fn_name in _SLUG_TO_FUNCTION_NAME.items()
+}

@@ -23,7 +23,6 @@ import asyncio
 import contextlib
 import contextvars
 import logging
-import os
 import time
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -35,8 +34,6 @@ logger = logging.getLogger("scisketch_platform.rendering.browser_pool")
 # Docker gives containers a 64 MB /dev/shm by default; Chromium rasterizing a busy slide overruns it and the page dies with
 # "Target crashed". Backing shared memory with /tmp instead avoids that. --expose-gc lets the export page flush Konva canvases.
 CHROMIUM_ARGS = ["--disable-dev-shm-usage", "--js-flags=--expose-gc"]
-# Extra flags (space separated) for tuning memory on a given host without a code change, e.g. CHROMIUM_EXTRA_ARGS="--disable-gpu".
-CHROMIUM_EXTRA_ARGS = os.getenv("CHROMIUM_EXTRA_ARGS", "").split()
 
 _MB = 1024 * 1024
 # How often a waiting task re-checks memory (it also wakes the moment another task finishes).
@@ -288,7 +285,7 @@ def _fmt(value: float | None) -> str:
 async def _playwright_launcher() -> tuple[Any, Any]:
     pw = await async_playwright().start()
     try:
-        browser = await pw.chromium.launch(headless=True, args=[*CHROMIUM_ARGS, *CHROMIUM_EXTRA_ARGS])
+        browser = await pw.chromium.launch(headless=True, args=CHROMIUM_ARGS)
     except Exception:
         await pw.stop()
         raise

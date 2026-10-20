@@ -212,8 +212,7 @@ async def test_render_slides_tiled_branch(settings, monkeypatch):
     assert slide.physical_height == 100
 
 
-async def test_render_slides_reloads_the_page_every_configured_number_of_tiles(monkeypatch):
-    settings = Settings(EXPORT_RELOAD_EVERY_TILES=50)
+async def test_render_slides_reloads_every_50_tiles(settings, monkeypatch):
     total = 101
     tiles = [{"x": i, "y": 0, "width": 1, "height": 1} for i in range(total)]
     page = FakePage(canvas_info={"needsTiling": True, "logicalWidth": total, "logicalHeight": 1, "tiles": tiles})

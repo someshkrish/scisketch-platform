@@ -19,6 +19,7 @@ from typing import Any
 from app.interfaces.exporter_port import ExportContext
 from app.interfaces.renderer_port import RendererPort
 from app.services.charts.registry import CHART_BUILDERS
+from app.services.charts.style import figure_override, render_dpi_override
 from app.services.export.image_exporter import ImageExporter
 from app.services.rendering.browser_pool import bounded_queue_wait
 
@@ -63,10 +64,8 @@ def render_chart_png(
 ) -> bytes:
     """One chart as a PNG re-drawn at `dpi`, optionally on a figure of the given size in inches (so text keeps its point size where the picture is
     placed: see `figure_override`) and optionally without a title. Synchronous and CPU-bound: call from a threadpool."""
-    from app.services.charts.style import figure_override, render_dpi_override  # loads matplotlib: only chart requests pay for it
-
-    if chart_type not in CHART_BUILDERS:
+    builder = CHART_BUILDERS.get(chart_type)
+    if builder is None:
         raise UnknownChartType(chart_type)
-    builder = CHART_BUILDERS[chart_type]
     with render_dpi_override(dpi), figure_override(fig_width_in, fig_height_in, show_title):
         return builder(body, "png")

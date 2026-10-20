@@ -12,13 +12,7 @@ import threading
 import urllib.parse
 
 import requests
-
-
-def _font_manager():
-    """matplotlib's font manager, imported on first use so that starting the service does not load matplotlib (~30 MB)."""
-    from matplotlib import font_manager
-
-    return font_manager
+from matplotlib import font_manager
 
 FONTS_DIR = os.path.join(os.path.dirname(__file__), "assets")
 
@@ -57,7 +51,7 @@ def register_existing_fonts() -> None:
         if f.endswith(".ttf"):
             path = os.path.join(FONTS_DIR, f)
             try:
-                _font_manager().fontManager.addfont(path)
+                font_manager.fontManager.addfont(path)
             except Exception:
                 pass
 
@@ -96,7 +90,7 @@ def download_and_register_google_font(font_family: str) -> None:
                 with open(dest_path, "wb") as f:
                     f.write(font_r.content)
 
-            _font_manager().fontManager.addfont(dest_path)
+            font_manager.fontManager.addfont(dest_path)
     except Exception:
         # Gracefully handle network errors or parsing issues.
         pass
@@ -114,7 +108,7 @@ def setup_fonts_async() -> None:
 
 
 def _installed_families() -> set:
-    return {f.name for f in _font_manager().fontManager.ttflist}
+    return {f.name for f in font_manager.fontManager.ttflist}
 
 
 def resolve_font_family(name=None):
