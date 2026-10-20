@@ -24,6 +24,19 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "*"
     MAX_CONTENT_LENGTH_BYTES: int = 50 * 1024 * 1024
 
+    # ── Shared headless browser (see app/services/rendering/browser_pool.py) ─
+    # Start Chromium with the app and keep it until shutdown (false: launch on first use; tests set this false).
+    BROWSER_PRELOAD: bool = True
+    # Most tasks (renders, exports, thumbnails) using the browser at once; free memory decides how many of these are really admitted.
+    MAX_CONCURRENT_BROWSER_TASKS: int = 3
+    # Free container memory a task needs before it is admitted while another is running (an idle service always admits one).
+    BROWSER_TASK_MEMORY_MB: int = 250
+    # How long a request with a person waiting (slide render/measure, protein) may queue before it is answered 503 "busy".
+    BROWSER_QUEUE_WAIT_SECONDS: int = 60
+    # Restart the idle browser after this many tasks, or when container memory use is above this fraction of its limit.
+    BROWSER_RECYCLE_AFTER_TASKS: int = 200
+    BROWSER_RECYCLE_ABOVE_FRACTION: float = 0.8
+
     # ── Internal auth secrets (one per service identity — never alias) ─────
     # Spring signs every outbound call to this service with this secret (x-internal-service-token
     # on /internal/exports, /internal/thumbnails, /process, /chart/*, /chart/export-job); this

@@ -13,11 +13,11 @@ import logging
 import re
 from typing import Any
 
-from playwright.async_api import async_playwright
 
 from app.config import Settings
 from app.schemas.protein import ProteinRenderRequest
-from app.services.rendering.playwright_renderer import _CHROMIUM_ARGS, _apply_ssrf_guard, _log_console_message, _log_page_error
+from app.services.rendering.browser_pool import get_browser_pool
+from app.services.rendering.playwright_renderer import _apply_ssrf_guard, _log_console_message, _log_page_error
 from app.services.rendering.url_guard import assert_safe_renderer_url
 
 logger = logging.getLogger("scisketch_platform.rendering.protein")
@@ -45,8 +45,7 @@ class ProteinRenderer:
     async def _render(self, req: ProteinRenderRequest) -> tuple[bytes, dict[str, Any]]:
         url = self._settings.protein_renderer_url
         _origin, allowed_host, _port = assert_safe_renderer_url(url)
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True, args=_CHROMIUM_ARGS)
+        async with get_browser_pool().lease() as browser:
             try:
                 context = await browser.new_context(viewport={"width": 1300, "height": 1300})
                 await _apply_ssrf_guard(context, allowed_host)

@@ -41,10 +41,9 @@ import logging
 import re
 from typing import Any
 
-from playwright.async_api import async_playwright
-
 from app.config import Settings
 from app.interfaces.renderer_port import PptxMediaFile, RenderedSlide, RenderedTile, RenderResult
+from app.services.rendering.browser_pool import get_browser_pool
 from app.services.rendering.url_guard import assert_safe_renderer_url, is_blocked_request_url
 
 logger = logging.getLogger("scisketch_platform.rendering.playwright")
@@ -63,9 +62,8 @@ def dpi_to_pixel_ratio(dpi: float) -> float:
     """Single shared formula: export DPI → devicePixelRatio for canvas captures."""
     return dpi / 96
 
-# Docker gives containers a 64 MB /dev/shm by default; Chromium rasterizing a busy slide overruns it and
-# the page dies with "Target crashed". Backing shared memory with /tmp instead avoids that everywhere.
-_CHROMIUM_ARGS = ["--disable-dev-shm-usage"]
+# The browser itself is shared and launched by browser_pool; each method below leases it, opens its own context + page,
+# and closes them when done -- never the browser.
 
 # Reload the page after this many tiles to flush Chromium's memory (Konva temp canvases).
 RELOAD_EVERY_N_TILES = 50
@@ -128,8 +126,7 @@ class PlaywrightRenderer:
         renderer_url = settings.FRONTEND_EXPORT_RENDERER_URL
         _origin, allowed_host, _port = assert_safe_renderer_url(renderer_url)
 
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True, args=_CHROMIUM_ARGS)
+        async with get_browser_pool().lease() as browser:
             try:
                 context = await browser.new_context(viewport={"width": 1920, "height": 1080})
                 await _apply_ssrf_guard(context, allowed_host)
@@ -201,8 +198,7 @@ class PlaywrightRenderer:
 
         slides: list[RenderedSlide] = []
 
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True, args=["--js-flags=--expose-gc", *_CHROMIUM_ARGS])
+        async with get_browser_pool().lease() as browser:
             try:
                 context = await browser.new_context(viewport={"width": 1920, "height": 1080})
                 await _apply_ssrf_guard(context, allowed_host)
@@ -479,8 +475,7 @@ class PlaywrightRenderer:
 
         slides: list[RenderedSlide] = []
 
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True, args=_CHROMIUM_ARGS)
+        async with get_browser_pool().lease() as browser:
             try:
                 context = await browser.new_context(viewport={"width": 1920, "height": 1080})
                 await _apply_ssrf_guard(context, allowed_host)
@@ -568,8 +563,7 @@ class PlaywrightRenderer:
 
         logger.info("Launching Playwright Chromium for slide %s thumbnail render...", slide_id)
 
-        async with async_playwright() as pw:
-            browser = await pw.chromium.launch(headless=True, args=_CHROMIUM_ARGS)
+        async with get_browser_pool().lease() as browser:
             try:
                 context = await browser.new_context(viewport={"width": 1024, "height": 768})
                 await _apply_ssrf_guard(context, allowed_host)

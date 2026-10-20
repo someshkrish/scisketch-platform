@@ -21,6 +21,7 @@ from app.interfaces.renderer_port import RendererPort
 from app.services.charts.registry import CHART_BUILDERS
 from app.services.charts.style import figure_override, render_dpi_override
 from app.services.export.image_exporter import ImageExporter
+from app.services.rendering.browser_pool import bounded_queue_wait
 
 logger = logging.getLogger("scisketch_platform.rendering.render_service")
 
@@ -35,15 +36,16 @@ async def render_slide_png(
     *, renderer: RendererPort, scene_graph: dict[str, Any], slide_id: str, dpi: float
 ) -> bytes:
     """One slide as a single PNG at `dpi` (96 = native size). Raises ValueError if nothing rendered."""
-    result = await renderer.render_slides(
-        scene_graph=scene_graph,
-        slide_ids=[slide_id],
-        dpi=dpi,
-        img_format="PNG",
-        pdf_quality=None,
-        for_pdf=False,
-        color_space="RGB (Screen)",
-    )
+    with bounded_queue_wait():  # a person is waiting on this: answer "busy" rather than queue behind exports indefinitely
+        result = await renderer.render_slides(
+            scene_graph=scene_graph,
+            slide_ids=[slide_id],
+            dpi=dpi,
+            img_format="PNG",
+            pdf_quality=None,
+            for_pdf=False,
+            color_space="RGB (Screen)",
+        )
     exported = await _image_exporter.assemble(result, ExportContext(job_id=f"render-{slide_id}", watermark=False, img_format="PNG"))
     if exported.content_type != "image/png":
         # More than one slide came back (should not happen for a single id): refuse rather than return a zip.
@@ -53,7 +55,8 @@ async def render_slide_png(
 
 async def measure_slide(*, renderer: RendererPort, scene_graph: dict[str, Any], slide_id: str) -> dict[str, Any]:
     """Where every object really is on one slide (see window.scisketchExport.measureSlide). Raises ValueError if it can't be measured."""
-    return await renderer.measure_slide(scene_graph=scene_graph, slide_id=slide_id)
+    with bounded_queue_wait():
+        return await renderer.measure_slide(scene_graph=scene_graph, slide_id=slide_id)
 
 
 def render_chart_png(

@@ -1,3 +1,4 @@
+import contextlib
 import logging
 
 from fastapi import FastAPI, Request
@@ -6,6 +7,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.services.fonts.fonts_setup import setup_fonts
+from app.services.rendering.browser_pool import get_browser_pool
 from app.routers import chart_export_job, charts, documents, exports, health, image_processing, proteins, renditions, thumbnails
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -17,7 +19,22 @@ settings = get_settings()
 # Without this the font names the editor offers are not known to matplotlib and every chart falls back to DejaVu Sans.
 setup_fonts()
 
-app = FastAPI(title="SciSketch Platform")
+@contextlib.asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Start the shared Chromium with the app and close it on shutdown. A failed start is not fatal: the first render launches it again."""
+    pool = get_browser_pool()
+    if settings.BROWSER_PRELOAD:
+        try:
+            await pool.start()
+        except Exception:  # noqa: BLE001
+            logger.exception("Could not start Chromium at startup; it will be launched on first use")
+    try:
+        yield
+    finally:
+        await pool.stop()
+
+
+app = FastAPI(title="SciSketch Platform", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

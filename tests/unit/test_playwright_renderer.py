@@ -1,9 +1,8 @@
 """Unit tests for PlaywrightRenderer.
 
 Because a live browser + a live React /export-renderer page aren't available in a unit test,
-these mock at the Playwright `page`/`browser` boundary: `async_playwright()` itself is
-replaced with a fake async context manager whose `.chromium.launch()` returns a fake Browser ->
-Context -> Page chain. The fake Page's `evaluate()` dispatches on which
+these mock at the Playwright `page`/`browser` boundary: the shared browser pool is given a fake
+launcher that returns a fake Browser -> Context -> Page chain. The fake Page's `evaluate()` dispatches on which
 `window.scisketchExport.*` call the generated JS snippet contains (getCanvasInfo / captureTile
 / capturePng / captureJpeg / everything else), which lets these tests assert on the *branching
 and call-count* behavior described in playwrightRenderer.js without needing any real browser
@@ -19,6 +18,7 @@ from PIL import Image
 
 from app.config import Settings
 from app.services.rendering import playwright_renderer as renderer_module
+from app.services.rendering.browser_pool import CHROMIUM_ARGS, BrowserPool
 from app.services.rendering.playwright_renderer import PlaywrightRenderer
 
 
@@ -45,6 +45,7 @@ class FakeRoute:
 class FakeContext:
     def __init__(self, page: "FakePage", route_calls: list | None = None):
         self._page = page
+        self.closed = False
         self.route_calls = route_calls if route_calls is not None else []
 
     async def route(self, pattern, handler):
@@ -53,46 +54,36 @@ class FakeContext:
     async def new_page(self):
         return self._page
 
+    async def close(self):
+        self.closed = True
+
 
 class FakeBrowser:
     def __init__(self, page: "FakePage"):
         self._page = page
         self.close_calls = 0
+        self.launch_count = 0
         self.route_calls: list = []
-        self.launch_kwargs: list = []
+        self.contexts: list[FakeContext] = []
+
+    def is_connected(self):
+        return self.close_calls == 0
 
     async def new_context(self, **kwargs):
-        return FakeContext(self._page, self.route_calls)
+        context = FakeContext(self._page, self.route_calls)
+        self.contexts.append(context)
+        return context
 
     async def close(self):
         self.close_calls += 1
 
 
-class FakeChromium:
-    def __init__(self, browser: FakeBrowser):
-        self._browser = browser
+class _NoMemoryGauge:
+    def available_mb(self):
+        return None
 
-    async def launch(self, **kwargs):
-        self._browser.launch_kwargs.append(kwargs)
-        return self._browser
-
-
-class FakePlaywright:
-    def __init__(self, browser: FakeBrowser):
-        self.chromium = FakeChromium(browser)
-
-
-class FakePlaywrightCM:
-    """Stands in for `async_playwright()`'s async context manager."""
-
-    def __init__(self, browser: FakeBrowser):
-        self._browser = browser
-
-    async def __aenter__(self):
-        return FakePlaywright(self._browser)
-
-    async def __aexit__(self, exc_type, exc, tb):
-        return False
+    def used_fraction(self):
+        return None
 
 
 class FakePage:
@@ -160,7 +151,13 @@ def settings() -> Settings:
 
 def _patch_playwright(monkeypatch, page: FakePage) -> FakeBrowser:
     browser = FakeBrowser(page)
-    monkeypatch.setattr(renderer_module, "async_playwright", lambda: FakePlaywrightCM(browser))
+
+    async def launcher():
+        browser.launch_count += 1
+        return browser, None
+
+    pool = BrowserPool(launcher=launcher, gauge=_NoMemoryGauge())
+    monkeypatch.setattr(renderer_module, "get_browser_pool", lambda: pool)
     return browser
 
 
@@ -183,7 +180,9 @@ async def test_render_slides_non_tiled_branch(settings, monkeypatch):
     assert slide.tiled is False
     assert slide.data is not None
     assert slide.mime_type == "image/png"
-    assert browser.close_calls == 1
+    # the shared browser stays open for the next task; only this task's context is closed
+    assert browser.close_calls == 0
+    assert [c.closed for c in browser.contexts] == [True]
 
 
 async def test_render_slides_tiled_branch(settings, monkeypatch):
@@ -320,9 +319,9 @@ async def test_capture_thumbnail_applies_ssrf_guard(settings, monkeypatch):
     assert browser.route_calls == ["**/*"]
 
 
-async def test_every_rendering_path_launches_chromium_without_relying_on_dev_shm(settings, monkeypatch):
-    """Docker's default 64 MB /dev/shm makes Chromium crash ("Target crashed") on busy slides, so all
-    three rendering paths must launch it with --disable-dev-shm-usage."""
+async def test_every_rendering_path_shares_one_browser_launched_without_relying_on_dev_shm(settings, monkeypatch):
+    """Docker's default 64 MB /dev/shm makes Chromium crash ("Target crashed") on busy slides, so the shared
+    browser must be launched with --disable-dev-shm-usage; and all three rendering paths reuse that one browser."""
 
     class AnyPage(FakePage):
         async def evaluate(self, script, arg=None):
@@ -345,7 +344,7 @@ async def test_every_rendering_path_launches_chromium_without_relying_on_dev_shm
     except Exception:  # noqa: BLE001 - only the launch arguments matter here
         pass
 
-    assert len(browser.launch_kwargs) == 3
-    for kwargs in browser.launch_kwargs:
-        assert "--disable-dev-shm-usage" in kwargs["args"]
+    assert browser.launch_count == 1
+    assert browser.close_calls == 0
+    assert "--disable-dev-shm-usage" in CHROMIUM_ARGS
 

@@ -1,5 +1,10 @@
 import os
 
+# The app starts a shared Chromium on startup; tests use fake renderers, so do not launch a real one.
+os.environ.setdefault("BROWSER_PRELOAD", "false")
+
+import os
+
 os.environ.setdefault("SPRING_SERVICE_SECRET", "test-spring-service-secret")
 os.environ.setdefault("PLATFORM_SERVICE_SECRET", "test-platform-service-secret")
 os.environ.setdefault("EXPORT_OUTPUT_MODE", "local")

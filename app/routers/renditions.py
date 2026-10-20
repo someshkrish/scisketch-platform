@@ -15,9 +15,15 @@ from app.dependencies.auth import require_caller
 from app.dependencies.renderer import get_renderer
 from app.interfaces.renderer_port import RendererPort
 from app.schemas.rendition import ChartRenderRequest, SlideMeasureRequest, SlideRenderRequest
+from app.services.rendering.browser_pool import RendererBusy
 from app.services.rendering.render_service import UnknownChartType, measure_slide, render_chart_png, render_slide_png
 
 logger = logging.getLogger("scisketch_platform.rendering.renditions")
+
+def _busy(exc: RendererBusy) -> HTTPException:
+    logger.warning("Renderer busy: %s", exc)
+    return HTTPException(status_code=503, detail="The renderer is busy; try again shortly", headers={"Retry-After": "10"})
+
 
 router = APIRouter(dependencies=[Depends(require_caller("scisketch-server"))], tags=["renditions"])
 
@@ -28,6 +34,8 @@ async def render_slide(body: SlideRenderRequest, renderer: RendererPort = Depend
         png = await render_slide_png(
             renderer=renderer, scene_graph=body.sceneGraph, slide_id=body.slideId, dpi=body.dpi
         )
+    except RendererBusy as exc:
+        raise _busy(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return Response(content=png, media_type="image/png")
@@ -38,6 +46,8 @@ async def measure_slide_route(body: SlideMeasureRequest, renderer: RendererPort 
     """The drawn geometry of one slide as JSON (bounds, wrapped text, z-order, colour behind each text), for Spring's slide lint."""
     try:
         return await measure_slide(renderer=renderer, scene_graph=body.sceneGraph, slide_id=body.slideId)
+    except RendererBusy as exc:
+        raise _busy(exc) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

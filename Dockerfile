@@ -17,4 +17,7 @@ COPY app ./app
 
 EXPOSE 8100
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8100", "--workers", "2"]
+# One worker by default: each worker can run its own Chromium, and small hosts (Render free, 512 MB) run out of memory with two.
+# Override with WEB_CONCURRENCY (uvicorn reads it) on a machine with room.
+ENV WEB_CONCURRENCY=1
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8100"]
