@@ -44,15 +44,28 @@ from typing import Any
 from app.config import Settings
 from app.interfaces.renderer_port import PptxMediaFile, RenderedSlide, RenderedTile, RenderResult
 from app.services.rendering.browser_pool import get_browser_pool
+from app.services.rendering.lean_page import lean_page_prefix, lean_page_url
 from app.services.rendering.url_guard import assert_safe_renderer_url, is_blocked_request_url
 
 logger = logging.getLogger("scisketch_platform.rendering.playwright")
 
 _DATA_URL_RE = re.compile(r"^data:([^;]+);base64,(.+)$")
 
-# Slides tile above this many total (physical) pixels -- mirrors playwrightRenderer.js's
-# `maxTilePixels: 64000000` passed to getCanvasInfo.
-MAX_TILE_PIXELS = 64_000_000
+_OPAQUE_COLOUR = re.compile(r"^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|rgb\(.*\))$")
+
+
+def slide_is_opaque(scene_graph: dict[str, Any], slide_id: str) -> bool:
+    """Whether the slide's background colour (from the lean payload) is solid. Unknown or transparent counts as not opaque."""
+    slides = scene_graph.get("slides") if isinstance(scene_graph, dict) else None
+    if not isinstance(slides, list):
+        return False
+    chosen = next((s for s in slides if isinstance(s, dict) and s.get("id") == slide_id), slides[0] if len(slides) == 1 else None)
+    colour = chosen.get("colour") if isinstance(chosen, dict) else None
+    return isinstance(colour, str) and bool(_OPAQUE_COLOUR.match(colour.strip()))
+
+
+class ExportTooLarge(ValueError):
+    """The picture asked for would not fit the host's memory budget (MAX_EXPORT_MEGAPIXELS). The message says what would fit."""
 
 # Per-slide render timeout in render_slides (playwrightRenderer.js: "180s max").
 SLIDE_TIMEOUT_SECONDS = 180
@@ -65,8 +78,6 @@ def dpi_to_pixel_ratio(dpi: float) -> float:
 # The browser itself is shared and launched by browser_pool; each method below leases it, opens its own context + page,
 # and closes them when done -- never the browser.
 
-# Reload the page after this many tiles to flush Chromium's memory (Konva temp canvases).
-RELOAD_EVERY_N_TILES = 50
 
 
 def _decode_data_url(data_url: Any, error_prefix: str) -> tuple[str, bytes]:
@@ -99,6 +110,21 @@ async def _apply_ssrf_guard(context, allowed_host: str) -> None:
     await context.route("**/*", _handler)
 
 
+async def _apply_offline_guard(context) -> None:
+    """The lean page needs no network: abort every request except the page's own files (under app/static/lean) and in-page data:/blob: URLs."""
+    prefix = lean_page_prefix()
+
+    async def _handler(route):
+        url = route.request.url
+        if url.startswith(prefix) or url.startswith(("data:", "blob:", "about:")):
+            await route.continue_()
+        else:
+            logger.warning("[offline guard] Blocked request to %s", url[:200])
+            await route.abort()
+
+    await context.route("**/*", _handler)
+
+
 def _log_console_message(msg) -> None:
     try:
         logger.info("[Browser] %s: %s", msg.type, msg.text)
@@ -123,13 +149,12 @@ class PlaywrightRenderer:
     # ------------------------------------------------------------------
     async def measure_slide(self, *, scene_graph: dict[str, Any], slide_id: str) -> dict[str, Any]:
         settings = self._settings
-        renderer_url = settings.FRONTEND_EXPORT_RENDERER_URL
-        _origin, allowed_host, _port = assert_safe_renderer_url(renderer_url)
+        renderer_url = lean_page_url()
 
         async with get_browser_pool().lease() as browser:
             try:
                 context = await browser.new_context(viewport={"width": 1920, "height": 1080})
-                await _apply_ssrf_guard(context, allowed_host)
+                await _apply_offline_guard(context)
                 page = await context.new_page()
                 page.on("console", _log_console_message)
                 page.on("pageerror", _log_page_error)
@@ -173,8 +198,7 @@ class PlaywrightRenderer:
         color_space: str,
     ) -> RenderResult:
         settings = self._settings
-        renderer_url = settings.FRONTEND_EXPORT_RENDERER_URL
-        _origin, allowed_host, _port = assert_safe_renderer_url(renderer_url)
+        renderer_url = lean_page_url()
 
         logger.info("Launching Chromium for export rendering...")
 
@@ -201,11 +225,10 @@ class PlaywrightRenderer:
         async with get_browser_pool().lease() as browser:
             try:
                 context = await browser.new_context(viewport={"width": 1920, "height": 1080})
-                await _apply_ssrf_guard(context, allowed_host)
+                await _apply_offline_guard(context)
                 page = await context.new_page()
                 page.on("console", _log_console_message)
                 page.on("pageerror", _log_page_error)
-
                 logger.info("Navigating to renderer UI: %s", renderer_url)
                 await page.goto(renderer_url, wait_until="domcontentloaded", timeout=30000)
 
@@ -269,9 +292,10 @@ class PlaywrightRenderer:
 
         canvas_info = await page.evaluate(
             "async ({ pr }) => { return await window.scisketchExport.getCanvasInfo("
-            "{ pixelRatio: pr, maxTilePixels: %d }); }" % MAX_TILE_PIXELS,
+            "{ pixelRatio: pr, maxTilePixels: %d }); }" % self._settings.EXPORT_TILE_PIXELS,
             {"pr": pixel_ratio},
         )
+        self._check_budget(canvas_info, pixel_ratio)
 
         needs_tiling = bool(canvas_info.get("needsTiling"))
         tiles_def = canvas_info.get("tiles") or []
@@ -305,6 +329,19 @@ class PlaywrightRenderer:
             canvas_info=canvas_info,
             tiles_def=tiles_def,
         )
+
+    def _check_budget(self, canvas_info: dict[str, Any], pixel_ratio: float) -> None:
+        """Refuse a picture bigger than MAX_EXPORT_MEGAPIXELS before drawing it (a crash would take every other request down with it)."""
+        width = float(canvas_info.get("logicalWidth") or 0)
+        height = float(canvas_info.get("logicalHeight") or 0)
+        limit = self._settings.MAX_EXPORT_MEGAPIXELS * 1_000_000
+        pixels = width * height * pixel_ratio * pixel_ratio
+        if width > 0 and height > 0 and pixels > limit:
+            max_dpi = int((limit / (width * height)) ** 0.5 * 96)
+            raise ExportTooLarge(
+                f"This slide is {width:.0f} x {height:.0f} px: at {pixel_ratio * 96:.0f} dpi the picture would be {pixels / 1e6:.0f} megapixels, "
+                f"over the limit of {self._settings.MAX_EXPORT_MEGAPIXELS:g}. Use at most {max_dpi} dpi for this slide."
+            )
 
     async def _capture_non_tiled(
         self,
@@ -435,7 +472,8 @@ class PlaywrightRenderer:
             except Exception:  # noqa: BLE001 - matches the original's `.catch(() => {})`
                 pass
 
-            if t > 0 and (t + 1) % RELOAD_EVERY_N_TILES == 0 and (t + 1) < total_tiles:
+            reload_every = max(1, self._settings.EXPORT_RELOAD_EVERY_TILES)
+            if t > 0 and (t + 1) % reload_every == 0 and (t + 1) < total_tiles:
                 logger.info("Refreshing page at tile %d to flush Chromium memory...", t + 1)
                 await page.reload(wait_until="domcontentloaded", timeout=30000)
                 await page.wait_for_function("() => !!window.scisketchExport", timeout=15000)
@@ -459,6 +497,7 @@ class PlaywrightRenderer:
             physical_width=round(logical_width * pixel_ratio),
             physical_height=round(logical_height * pixel_ratio),
             tiles=tiles,
+            opaque=slide_is_opaque(scene_graph, slide_id),
         )
 
     # ------------------------------------------------------------------
@@ -468,8 +507,7 @@ class PlaywrightRenderer:
         self, *, scene_graph: dict[str, Any], slide_ids: list[str], grayscale: bool, dpi: float
     ) -> RenderResult:
         settings = self._settings
-        renderer_url = settings.FRONTEND_EXPORT_RENDERER_URL
-        _origin, allowed_host, _port = assert_safe_renderer_url(renderer_url)
+        renderer_url = lean_page_url()
 
         logger.info("Launching Chromium for PPTX XML generation...")
 
@@ -478,7 +516,7 @@ class PlaywrightRenderer:
         async with get_browser_pool().lease() as browser:
             try:
                 context = await browser.new_context(viewport={"width": 1920, "height": 1080})
-                await _apply_ssrf_guard(context, allowed_host)
+                await _apply_offline_guard(context)
                 page = await context.new_page()
                 page.on("console", _log_console_message)
                 page.on("pageerror", _log_page_error)
@@ -558,15 +596,14 @@ class PlaywrightRenderer:
         self, *, scene_graph: dict[str, Any], slide_id: str, pixel_ratio: float = 0.25
     ) -> bytes:
         settings = self._settings
-        renderer_url = settings.FRONTEND_EXPORT_RENDERER_URL
-        _origin, allowed_host, _port = assert_safe_renderer_url(renderer_url)
+        renderer_url = lean_page_url()
 
         logger.info("Launching Playwright Chromium for slide %s thumbnail render...", slide_id)
 
         async with get_browser_pool().lease() as browser:
             try:
                 context = await browser.new_context(viewport={"width": 1024, "height": 768})
-                await _apply_ssrf_guard(context, allowed_host)
+                await _apply_offline_guard(context)
                 page = await context.new_page()
                 page.on("console", lambda msg: logger.info("[Browser Thumbnail] %s: %s", msg.type, msg.text))
                 page.on(

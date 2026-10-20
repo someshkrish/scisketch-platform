@@ -9,9 +9,6 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 
-from pypdf import PdfReader
-from pypdf.errors import PdfReadError
-
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_PAGES = 300
 MAX_CHARS = 200_000
@@ -32,6 +29,9 @@ class PdfText:
 def extract_pdf_text(data: bytes) -> PdfText:
     if not data.lstrip()[:5] == b"%PDF-":
         raise PdfUnreadable("That file is not a PDF.")
+    from pypdf import PdfReader  # imported here: only PDF requests pay for it
+    from pypdf.errors import PdfReadError
+
     try:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted and not reader.decrypt(""):

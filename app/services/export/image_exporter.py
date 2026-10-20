@@ -43,10 +43,14 @@ def _safe_name(value, fallback: str) -> str:
 def _stitch_tiles(slide: RenderedSlide) -> Image.Image:
     width = slide.physical_width or 0
     height = slide.physical_height or 0
-    base = Image.new("RGBA", (width, height), (255, 255, 255, 255))
+    # A slide with a solid background has no transparency to keep, so it is stitched in RGB (3 bytes a pixel instead of 4): a big export
+    # then holds a quarter less in memory. A transparent or unknown background keeps the alpha channel.
+    mode, fill = ("RGB", (255, 255, 255)) if slide.opaque else ("RGBA", (255, 255, 255, 255))
+    base = Image.new(mode, (width, height), fill)
     for tile in slide.tiles:
         tile_img = Image.open(io.BytesIO(tile.data)).convert("RGBA")
         base.paste(tile_img, (tile.physical_x, tile.physical_y), tile_img)
+        tile_img.close()
     return base
 
 

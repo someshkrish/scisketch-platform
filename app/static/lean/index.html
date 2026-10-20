@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>SciSketch lean renderer</title>
+  <!-- The whole renderer is lean.bundle.js (built from scisketch-client/src/lean). No network, no editor. -->
+  <style>
+    html,body{margin:0;padding:0;background:#fff}
+    /* Poster text is Roboto (the editor loads it from Google Fonts; here it is bundled, so rendering needs no network).
+       Slides use system fonts (Arial, Helvetica, ...), as in the editor. */
+    @font-face{font-family:'Roboto';font-style:normal;font-weight:400;src:url(fonts/Roboto-normal-400.ttf) format('truetype')}
+    @font-face{font-family:'Roboto';font-style:normal;font-weight:700;src:url(fonts/Roboto-normal-700.ttf) format('truetype')}
+    @font-face{font-family:'Roboto';font-style:italic;font-weight:400;src:url(fonts/Roboto-italic-400.ttf) format('truetype')}
+    @font-face{font-family:'Roboto';font-style:italic;font-weight:700;src:url(fonts/Roboto-italic-700.ttf) format('truetype')}
+  </style>
+</head>
+<body>
+  <div id="stage-root"></div>
+  <script src="lean.bundle.js"></script>
+</body>
+</html>

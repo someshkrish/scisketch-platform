@@ -28,6 +28,6 @@ services:
       # scisketch-server's public onrender.com URL
       - key: SPRING_APPLICATION_URL
         sync: false
-      # https://scisketch-client.vercel.app/export-renderer
+      # https://scisketch-client.vercel.app/export-renderer  (only used to find the protein renderer page now; slides, posters and exports use the platform's own lean page)
       - key: FRONTEND_EXPORT_RENDERER_URL
         sync: false
